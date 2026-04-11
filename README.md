@@ -20,73 +20,86 @@ Recent improvements include shared session context between chat/task, model fall
 - `tools/web_search.py` - allowlisted web fetch + HTML stripping helper
 - `Gopi.bat` - Windows launcher
 
+## Capabilities
+
+- **Task Automation**: Executes complex coding, file manipulation, and terminal tasks autonomously
+- **Conversational Chat**: Provides natural language responses and interactive dialogue
+- **Model Flexibility**: Supports multiple Ollama models with automatic fallback selection
+- **Session Memory**: Maintains context across sessions using persistent storage
+- **Safety Controls**: Blocks potentially dangerous operations unless explicitly allowed
+- **Web Search**: Performs API-free searches on approved sources (Python docs, MDN, GitHub, Wikipedia, etc.)
+- **Terminal Integration**: Directly executes shell commands and manages file system operations
+- **Cross-Platform Support**: Runs on Windows with dedicated batch launcher and PowerShell installer
+- **Interactive TUI**: Offers a text-based user interface with keyboard shortcuts for enhanced usability
+- **History Management**: Tracks and replays previous task executions for efficiency
+
 ## Requirements
 
 - Python 3.10+
 - [Ollama](https://ollama.com/) installed and running
 - Python package:
 
-```bash
+bash
 pip install ollama
-```
+
 
 - For the interactive terminal UI (TUI):
 
-```bash
+bash
 pip install textual
-```
+
 
 - Preferred models in `router.py` (fallback is automatic based on what is installed in Ollama):
 
-```text
+text
 phi3:mini
 qwen2.5-coder:3b
 deepseek-coder:6.7b
 gemma2:2b
-```
+
 
 Pull models (example):
 
-```bash
+bash
 ollama pull phi3:mini
 ollama pull qwen2.5-coder:3b
 ollama pull deepseek-coder:6.7b
 ollama pull gemma2:2b
-```
+
 
 ## Run
 
 From the repository root:
 
-```bash
+bash
 python Gopi.py
-```
+
 
 This launches the TUI by default (if `textual` is installed). To force classic CLI mode:
 
-```bash
+bash
 python Gopi.py --cli
-```
+
 
 On Windows, you can also use:
 
-```bat
+bat
 Gopi.bat
-```
+
 
 ## Global `Gopi` Command (Windows)
 
 To run Gopi from any directory as `Gopi`, run this once from the repo root:
 
-```powershell
+powershell
 powershell -ExecutionPolicy Bypass -File .\install-Gopi-command.ps1
-```
+
 
 Then open a new terminal and run:
 
-```powershell
+powershell
 Gopi
-```
+
 
 ## Usage
 
