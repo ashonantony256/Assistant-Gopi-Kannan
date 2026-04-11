@@ -58,7 +58,7 @@ class _PanelWriter(io.TextIOBase):
 
     def write(self, text):
         if text:
-            self.app.call_from_thread(self.app.append_to_panel, self.target, text)
+            self.app.call_from_thread(self.app.append_stream_text, self.target, text)
         return len(text or "")
 
     def flush(self):
@@ -66,7 +66,7 @@ class _PanelWriter(io.TextIOBase):
 
 
 class GopiTuiApp(App):
-    TITLE = "Gopi"
+    TITLE = "Gopi Kannan"
     SUB_TITLE = "Chat-first local coding assistant"
 
     CSS = """
@@ -135,6 +135,7 @@ class GopiTuiApp(App):
         self.busy = False
         self.active_chat_run_id = 0
         self.chat_cancel_requested = False
+        self._activity_stream_buffer = ""
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -153,13 +154,83 @@ class GopiTuiApp(App):
     def on_mount(self):
         self.update_status()
         self.update_plan_panel()
-        self.append_to_panel("conversation", "Assistant: Ready. Type help for commands.\n")
+        self.append_to_panel("conversation", "Gopi: Ready. Type help for commands.\n")
 
     def append_to_panel(self, panel, text):
         clean = (text or "").rstrip("\n")
         if not clean:
             return
         self.query_one(f"#{panel}", RichLog).write(clean)
+
+    def append_stream_text(self, panel, text):
+        if panel != "activity":
+            self.append_to_panel(panel, text)
+            return
+
+        self._activity_stream_buffer += text or ""
+        while "\n" in self._activity_stream_buffer:
+            line, self._activity_stream_buffer = self._activity_stream_buffer.split("\n", 1)
+            formatted = self._format_activity_line(line)
+            if formatted:
+                self.append_to_panel("activity", formatted)
+
+    def _format_activity_line(self, line):
+        raw = (line or "").rstrip()
+        stripped = raw.strip()
+        if not stripped:
+            return None
+
+        if all(ch in "=-_" for ch in stripped):
+            return None
+
+        lower = stripped.lower()
+
+        noisy_prefixes = (
+            "step time:",
+            "time taken:",
+            "command time:",
+            "terminal output",
+            "terminal error",
+            "raw model output:",
+            "content:",
+            "file content:",
+            "directory content:",
+            "plan:",
+            "step 1: planning task",
+            "step 2: generating action",
+            "model started:",
+            "model finished:",
+            "chat model started:",
+            "chat model finished:",
+        )
+        if lower.startswith(noisy_prefixes):
+            return None
+
+        if lower.startswith("running terminal command"):
+            return "[run] executing command"
+        if lower.startswith("executing command:"):
+            return f"[run] {stripped.split(':', 1)[1].strip()}"
+        if lower.startswith("reading file:"):
+            return f"[read] {stripped.split(':', 1)[1].strip()}"
+        if lower.startswith("writing file:"):
+            return f"[write] {stripped.split(':', 1)[1].strip()}"
+        if lower.startswith("searching web:"):
+            return f"[search] {stripped.split(':', 1)[1].strip()}"
+        if "error detected -> debugging" in lower:
+            return "[debug] switching to recovery mode"
+        if lower == "command success":
+            return "[run] success"
+        if lower == "file updated":
+            return "[write] success"
+        if lower == "task started":
+            return "[task] started"
+        if lower == "task finished":
+            return "[task] finished"
+
+        # Keep concise, useful lines only.
+        if len(stripped) > 220:
+            return stripped[:220] + "..."
+        return stripped
 
     def update_status(self):
         model = self.context.current_model or "auto"
