@@ -1,7 +1,7 @@
 import os
 import sys
 from agent import run_task
-from router import choose_model
+from router import resolve_model
 from ollama_client import get_available_models, run_chat_model
 from context import GopiContext
 from memory_manager import SessionMemoryManager
@@ -20,6 +20,10 @@ def _load_context(cwd):
         context.chat_history = snapshot.get("chat_history", [])[-20:]
         context.task_summaries = snapshot.get("task_summaries", [])[-15:]
         context.safety_mode = bool(snapshot.get("safety_mode", True))
+        context.online_mode = bool(snapshot.get("online_mode", True))
+        context.current_model = snapshot.get("current_model")
+        context.current_plan = snapshot.get("current_plan", "")
+        context.task_history = snapshot.get("task_history", [])[-20:]
 
     return context, manager
 
@@ -31,13 +35,68 @@ def _save_context(manager, context):
             "chat_history": context.chat_history,
             "task_summaries": context.task_summaries,
             "safety_mode": context.safety_mode,
+            "online_mode": context.online_mode,
+            "current_model": context.current_model,
+            "current_plan": context.current_plan,
+            "task_history": context.task_history,
         }
     )
 
 
+def _print_available_models(available_models):
+    if not available_models:
+        print("\nNo Ollama models were found locally.\n")
+        return
+
+    print("\nAvailable models:")
+    for index, model in enumerate(available_models, start=1):
+        print(f"  {index}. {model}")
+    print("")
+
+
+def _select_model_interactively(available_models, context):
+    _print_available_models(available_models)
+    choice = input("Select model by number or exact name (blank to cancel): ").strip()
+    if not choice:
+        print("Model selection cancelled.\n")
+        return
+
+    selected = None
+    if choice.isdigit():
+        index = int(choice) - 1
+        if 0 <= index < len(available_models):
+            selected = available_models[index]
+    elif choice in available_models:
+        selected = choice
+
+    if not selected:
+        print(f"Unknown model selection: {choice}\n")
+        return
+
+    context.current_model = selected
+    print(f"Selected model: {selected}\n")
+
+
+def _show_task_history(context):
+    history = context.task_history[-20:]
+    if not history:
+        print("\nNo task history yet.\n")
+        return
+
+    print("\nRecent task history:")
+    for index, item in enumerate(reversed(history), start=1):
+        print(f"  {index}. status={item.get('status', 'unknown')} | actions={item.get('actions', '0')} | runs={item.get('runs', '0')}")
+        print(f"     prompt: {item.get('prompt', '')[:120]}")
+    print("")
+
+
 def run_chat(prompt, context, available_models):
     """Run a chat conversation with session context."""
-    model = choose_model("chat", available_models=available_models)
+    model = resolve_model(
+        "chat",
+        available_models=available_models,
+        override_model=context.current_model,
+    )
 
     print(f"\n===================================")
     print(f"CHAT MODE - USING MODEL: {model}")
@@ -50,7 +109,9 @@ def run_chat(prompt, context, available_models):
         history=context.chat_history,
     )
     context.add_chat_turn(prompt, response)
-    print(f"AI Response:\n{response}\n")
+
+    if prompt.lower().startswith("plan") or response.lstrip().startswith("PLAN:"):
+        context.set_current_plan(response)
 
     print(f"===================================")
     print(f"CHAT TURN COMPLETE")
@@ -64,7 +125,8 @@ def main():
     print(f"Active in: {cwd}")
     print(
         "Commands: 'chat' for conversation mode, 'task' for task mode, "
-        "'safe on', 'safe off', 'safe status', 'exit' or 'quit'"
+        "'safe on', 'safe off', 'safe status', 'online on', 'online off', 'online status', "
+        "'model', 'history', 'execute', 'replay <n>', 'exit' or 'quit'"
     )
     print(f"Press Ctrl+C to force quit at any time\n")
 
@@ -85,6 +147,59 @@ def main():
                     context.mode = "task"
                     print("\nSwitched to task mode.\n")
                     continue
+                elif prompt == "model":
+                    _select_model_interactively(available_models, context)
+                    _save_context(memory_manager, context)
+                    continue
+                elif prompt == "online on":
+                    context.online_mode = True
+                    print("\nOnline mode is now ON.\n")
+                    _save_context(memory_manager, context)
+                    continue
+                elif prompt == "online off":
+                    context.online_mode = False
+                    print("\nOnline mode is now OFF. Searches are disabled.\n")
+                    _save_context(memory_manager, context)
+                    continue
+                elif prompt == "online status":
+                    print(f"\nOnline mode: {'ON' if context.online_mode else 'OFF'}\n")
+                    continue
+                elif prompt == "history":
+                    _show_task_history(context)
+                    continue
+                elif prompt.startswith("replay "):
+                    try:
+                        replay_index = int(prompt.split(" ", 1)[1].strip())
+                    except Exception:
+                        print("\nUsage: replay <history-index>\n")
+                        continue
+
+                    if replay_index < 1 or replay_index > len(context.task_history):
+                        print("\nInvalid history index.\n")
+                        continue
+
+                    item = list(reversed(context.task_history))[replay_index - 1]
+                    replay_prompt = item.get("prompt", "")
+                    replay_plan = item.get("plan", "")
+                    if not replay_prompt:
+                        print("\nSelected history item is missing a prompt.\n")
+                        continue
+
+                    print(f"\nReplaying task: {replay_prompt}\n")
+                    context.mode = "task"
+                    run_task(replay_prompt, cwd, context=context, available_models=available_models, plan_text=replay_plan)
+                    _save_context(memory_manager, context)
+                    continue
+                elif prompt == "execute":
+                    if not context.current_plan.strip():
+                        print("\nNo saved plan to execute. Use chat mode to create one first.\n")
+                        continue
+
+                    print("\nExecuting saved plan from current context...\n")
+                    context.mode = "task"
+                    run_task(context.current_plan, cwd, context=context, available_models=available_models, plan_text=context.current_plan)
+                    _save_context(memory_manager, context)
+                    continue
 
                 run_chat(prompt, context, available_models)
                 _save_context(memory_manager, context)
@@ -98,6 +213,10 @@ def main():
                     context.mode = "chat"
                     print("\nSwitched to chat mode. Type 'task' to return to task mode.\n")
                     continue
+                elif prompt == "model":
+                    _select_model_interactively(available_models, context)
+                    _save_context(memory_manager, context)
+                    continue
                 elif prompt == "safe on":
                     context.safety_mode = True
                     print("\nSafety mode is now ON.\n")
@@ -110,6 +229,55 @@ def main():
                     continue
                 elif prompt == "safe status":
                     print(f"\nSafety mode: {'ON' if context.safety_mode else 'OFF'}\n")
+                    continue
+                elif prompt == "online on":
+                    context.online_mode = True
+                    print("\nOnline mode is now ON.\n")
+                    _save_context(memory_manager, context)
+                    continue
+                elif prompt == "online off":
+                    context.online_mode = False
+                    print("\nOnline mode is now OFF. Searches are disabled.\n")
+                    _save_context(memory_manager, context)
+                    continue
+                elif prompt == "online status":
+                    print(f"\nOnline mode: {'ON' if context.online_mode else 'OFF'}\n")
+                    continue
+                elif prompt == "history":
+                    _show_task_history(context)
+                    continue
+                elif prompt.startswith("replay "):
+                    try:
+                        replay_index = int(prompt.split(" ", 1)[1].strip())
+                    except Exception:
+                        print("\nUsage: replay <history-index>\n")
+                        continue
+
+                    if replay_index < 1 or replay_index > len(context.task_history):
+                        print("\nInvalid history index.\n")
+                        continue
+
+                    item = list(reversed(context.task_history))[replay_index - 1]
+                    replay_prompt = item.get("prompt", "")
+                    replay_plan = item.get("plan", "")
+                    if not replay_prompt:
+                        print("\nSelected history item is missing a prompt.\n")
+                        continue
+
+                    print(f"\nReplaying task: {replay_prompt}\n")
+                    context.mode = "task"
+                    run_task(replay_prompt, cwd, context=context, available_models=available_models, plan_text=replay_plan)
+                    _save_context(memory_manager, context)
+                    continue
+                elif prompt == "execute":
+                    if not context.current_plan.strip():
+                        print("\nNo saved plan to execute. Use chat mode to create one first.\n")
+                        continue
+
+                    print("\nExecuting saved plan from current context...\n")
+                    context.mode = "task"
+                    run_task(context.current_plan, cwd, context=context, available_models=available_models, plan_text=context.current_plan)
+                    _save_context(memory_manager, context)
                     continue
 
                 print(f"\nExecuting task: {prompt}")

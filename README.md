@@ -5,7 +5,7 @@ A local AI assistant that uses Ollama models for two modes:
 - `task` mode: plans and executes coding/file/terminal steps
 - `chat` mode: conversational interaction
 
-Recent improvements include shared session context between chat/task, model fallback selection, safety-mode command blocking for risky operations, and stricter task completion checks.
+Recent improvements include shared session context between chat/task, model fallback selection, safety-mode command blocking for risky operations, strict task completion checks, and API-free web search against approved sources.
 
 ## Project Structure
 
@@ -17,6 +17,7 @@ Recent improvements include shared session context between chat/task, model fall
 - `memory_manager.py` - lightweight session persistence (`~/.Gopi/session/`)
 - `tools/files.py` - file read/write/list helpers
 - `tools/terminal.py` - terminal command execution helper
+- `tools/web_search.py` - allowlisted web fetch + HTML stripping helper
 - `Gopi.bat` - Windows launcher
 
 ## Requirements
@@ -86,9 +87,16 @@ Commands:
 
 - `chat` - switch from task mode to chat mode
 - `task` - switch from chat mode back to task mode
+- `model` - list local models and choose a preferred model for chat/task
+- `online on` - enable web search actions
+- `online off` - disable web search actions
+- `online status` - show whether web search is enabled
 - `safe on` - block risky commands in task execution
 - `safe off` - allow risky commands in task execution
 - `safe status` - show current safety mode state
+- `history` - show recent task runs
+- `execute` - run the current saved plan from chat/plan mode
+- `replay <n>` - rerun a previous task from history
 - `exit` or `quit` - stop Gopi
 
 ## Notes
@@ -98,3 +106,9 @@ Commands:
 - Current working directory is where you launch `Gopi.py` from.
 - Task mode now performs preflight directory-awareness for mutation workflows and may reject `DONE` when required run/start verification has not succeeded.
 - Session memory is persisted for continuity between restarts at `~/.Gopi/session/session-memory.json`.
+- Web search is API-free and only uses approved sources such as Python docs, MDN, GitHub, Wikipedia, Reddit, and selected official docs.
+- Only cleaned text is shown for web search results; raw HTML is never printed.
+- Search actions are allowed only when online mode is enabled. Offline mode blocks all web searches.
+
+
+install script: powershell -ExecutionPolicy Bypass -File .\install-Gopi-command.ps1

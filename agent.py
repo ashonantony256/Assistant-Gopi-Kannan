@@ -2,13 +2,14 @@ import time
 import os
 from typing import Dict
 
-from router import choose_model
+from router import resolve_model
 from ollama_client import run_model
 from tools.terminal import run_command
 from tools.files import read_file, write_file, list_files
+from tools.web_search import format_search_results, search_web
 
 
-def run_task(prompt, cwd, context=None, available_models=None):
+def run_task(prompt, cwd, context=None, available_models=None, plan_text=None):
 
     def extract_single_action(raw_text):
         """Extract exactly one valid action from model output."""
@@ -24,6 +25,7 @@ def run_task(prompt, cwd, context=None, available_models=None):
                 stripped.startswith("WRITE:")
                 or stripped.startswith("RUN:")
                 or stripped.startswith("READ:")
+                or stripped.startswith("SEARCH:")
                 or stripped == "DONE"
                 or stripped == "RESUME"
             )
@@ -59,6 +61,11 @@ def run_task(prompt, cwd, context=None, available_models=None):
             if content_lines:
                 return first + "\n" + "\n".join(content_lines)
             return first + "\n"
+
+        if first.startswith("SEARCH:"):
+            extra = first.find("SEARCH:", 7)
+            if extra != -1:
+                first = first[:extra].strip()
 
         return first
 
@@ -259,13 +266,23 @@ STDERR:
 
     total_start = time.time()
 
+    active_plan = (plan_text or "").strip()
+
     try:
         # STEP 1: Planning
         print("STEP 1: Planning task")
 
-        model = choose_model("plan", available_models=available_models)
+        model = resolve_model(
+            "plan",
+            available_models=available_models,
+            override_model=getattr(context, "current_model", None) if context else None,
+        )
 
-        planning_prompt = f"""
+        if active_plan:
+            plan = active_plan
+            print("Using saved plan from context\n")
+        else:
+            planning_prompt = f"""
 You are a planning agent. Create a SHORT, SIMPLE plan for another AI coding agent who can run terminal commands, read/write files, and write code.
 
 Current directory: {cwd}
@@ -281,9 +298,17 @@ IMPORTANT:
 5. Do NOT include commands or code in the plan - just plain language descriptions of the steps needed to complete the task
 """
 
-        history = context.chat_history[-8:] if context else None
-        system_prompt = context.system_prompt if context else None
-        plan = run_model(model, planning_prompt, system_prompt=system_prompt, history=history)
+            if context and context.online_mode:
+                planning_prompt += "\n6. You may use SEARCH: <query> only when online mode is enabled and you need current web information from approved sources.\n"
+            else:
+                planning_prompt += "\n6. Offline mode is enabled. Do not use SEARCH actions.\n"
+
+            history = context.chat_history[-8:] if context else None
+            system_prompt = context.system_prompt if context else None
+            plan = run_model(model, planning_prompt, system_prompt=system_prompt, history=history)
+
+        if context:
+            context.set_current_plan(plan)
 
         print("\nPLAN:")
         print("===================================")
@@ -363,7 +388,11 @@ IMPORTANT:
                 print(action)
                 print("--------------------------------\n")
             else:
-                model = choose_model("debug" if debug_mode else "code", available_models=available_models)
+                model = resolve_model(
+                    "debug" if debug_mode else "code",
+                    available_models=available_models,
+                    override_model=getattr(context, "current_model", None) if context else None,
+                )
 
                 if debug_mode:
                     action_prompt = f"""
@@ -389,6 +418,12 @@ LAST ERROR MESSAGE:
 
 LAST STEP RESULT:
 {last_step_result}
+
+ONLINE MODE:
+{'enabled' if context and context.online_mode else 'disabled'}
+
+WEB SEARCH POLICY:
+When online mode is enabled, SEARCH: <query> is allowed and should be used only for approved sources. When offline mode is enabled, SEARCH must not be used.
 
 Respond with EXACTLY ONE command:
 
@@ -432,6 +467,12 @@ EXECUTION HISTORY:
 LAST STEP RESULT:
 {last_step_result}
 
+ONLINE MODE:
+{'enabled' if context and context.online_mode else 'disabled'}
+
+WEB SEARCH POLICY:
+When online mode is enabled, SEARCH: <query> is allowed and should be used only for approved sources. When offline mode is enabled, SEARCH must not be used.
+
 SESSION SUMMARY:
 {context.build_session_summary() if context else 'No session summary available.'}
 
@@ -443,6 +484,8 @@ WRITE: <file_path>
 RUN: <command>
 
 READ: <file_path>
+
+SEARCH: <query>
 
 DONE
 
@@ -563,6 +606,43 @@ STDERR:
                     if debug_mode:
                         debug_success_since_failure += 1
                     append_step_history("RUN", cmd, "success", run_details)
+
+            # SEARCH WEB
+            elif action.startswith("SEARCH:"):
+
+                executed_action_count += 1
+
+                query = action.split("SEARCH:", 1)[1].strip().split("\n")[0]
+                if not query:
+                    last_step_result = "SEARCH rejected: empty query."
+                    append_step_history("SEARCH", query, "rejected", last_step_result)
+                    step_end = time.time()
+                    print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
+                    continue
+
+                if context and not context.online_mode:
+                    last_step_result = (
+                        "SEARCH rejected: offline mode is enabled. Web search is disabled until online mode is turned on."
+                    )
+                    last_action_success = False
+                    append_step_history("SEARCH", query, "blocked", last_step_result)
+                    print("SEARCH BLOCKED - OFFLINE MODE\n")
+                    step_end = time.time()
+                    print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
+                    continue
+
+                print(f"SEARCHING WEB: {query}")
+                results = search_web(query)
+                cleaned_results = format_search_results(results)
+
+                print("\nSEARCH RESULTS (cleaned only):")
+                print("--------------------------------")
+                print(cleaned_results)
+                print("--------------------------------\n")
+
+                last_step_result = f"SEARCH '{query}' returned {len(results)} cleaned results."
+                last_action_success = True
+                append_step_history("SEARCH", query, "success", truncate_for_history(cleaned_results))
 
             # READ FILE
             elif action.startswith("READ:"):
@@ -760,6 +840,19 @@ STDERR:
                 f"Task interrupted: {prompt[:80]} | actions={executed_action_count if 'executed_action_count' in locals() else 0}"
             )
         return
+
+    if context:
+        context.add_task_history(
+            {
+                "prompt": prompt,
+                "plan": plan,
+                "status": "completed",
+                "actions": str(executed_action_count),
+                "runs": str(successful_run_count),
+                "online_mode": str(bool(getattr(context, "online_mode", True))),
+                "model": str(getattr(context, "current_model", "") or ""),
+            }
+        )
 
     total_end = time.time()
 

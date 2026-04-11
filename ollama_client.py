@@ -1,4 +1,4 @@
-import ollama
+﻿import ollama
 import time
 
 
@@ -26,7 +26,84 @@ def _build_messages(prompt, system_prompt=None, history=None):
     return messages
 
 
-def run_model(model, prompt, system_prompt=None, history=None):
+def _extract_chunk_text(chunk):
+    if isinstance(chunk, dict):
+        if "message" in chunk and isinstance(chunk["message"], dict):
+            return chunk["message"].get("content", "") or ""
+        if "response" in chunk:
+            return chunk.get("response", "") or ""
+
+    message = getattr(chunk, "message", None)
+    if message is not None:
+        if isinstance(message, dict):
+            return message.get("content", "") or ""
+        return getattr(message, "content", "") or ""
+
+    return getattr(chunk, "response", "") or ""
+
+
+def _extract_final_content(response):
+    if isinstance(response, dict):
+        message = response.get("message")
+        if isinstance(message, dict):
+            return message.get("content", "") or ""
+        if "response" in response:
+            return response.get("response", "") or ""
+
+    message = getattr(response, "message", None)
+    if message is not None:
+        if isinstance(message, dict):
+            return message.get("content", "") or ""
+        return getattr(message, "content", "") or ""
+
+    return getattr(response, "response", "") or ""
+
+
+def _run_chat_request(model, prompt, system_prompt=None, history=None, stream=False):
+    return ollama.chat(
+        model=model,
+        messages=_build_messages(prompt, system_prompt=system_prompt, history=history),
+        stream=stream,
+    )
+
+
+def _run_with_stream_fallback(model, prompt, system_prompt=None, history=None, stream=False):
+    response = _run_chat_request(
+        model,
+        prompt,
+        system_prompt=system_prompt,
+        history=history,
+        stream=stream,
+    )
+
+    if not stream:
+        return _extract_final_content(response)
+
+    content_parts = []
+    for chunk in response:
+        chunk_text = _extract_chunk_text(chunk)
+        if chunk_text:
+            print(chunk_text, end="", flush=True)
+            content_parts.append(chunk_text)
+
+    streamed_text = "".join(content_parts)
+    if streamed_text.strip():
+        return streamed_text
+
+    fallback = _run_chat_request(
+        model,
+        prompt,
+        system_prompt=system_prompt,
+        history=history,
+        stream=False,
+    )
+    fallback_text = _extract_final_content(fallback)
+    if fallback_text:
+        print(fallback_text, end="", flush=True)
+    return fallback_text
+
+
+def run_model(model, prompt, system_prompt=None, history=None, stream=False):
 
     print("\n==============================")
     print(f"MODEL STARTED: {model}")
@@ -34,10 +111,21 @@ def run_model(model, prompt, system_prompt=None, history=None):
 
     start = time.time()
 
-    response = ollama.chat(
-        model=model,
-        messages=_build_messages(prompt, system_prompt=system_prompt, history=history),
+    response_text = _run_with_stream_fallback(
+        model,
+        prompt,
+        system_prompt=system_prompt,
+        history=history,
+        stream=stream,
     )
+
+    if stream:
+        print()
+        end = time.time()
+        print(f"MODEL FINISHED: {model}")
+        print(f"TIME TAKEN: {round(end - start,2)} seconds")
+        print("==============================\n")
+        return response_text
 
     end = time.time()
 
@@ -45,10 +133,10 @@ def run_model(model, prompt, system_prompt=None, history=None):
     print(f"TIME TAKEN: {round(end - start,2)} seconds")
     print("==============================\n")
 
-    return response["message"]["content"]
+    return response_text
 
 
-def run_chat_model(model, prompt, system_prompt=None, history=None):
+def run_chat_model(model, prompt, system_prompt=None, history=None, stream=True):
     """Run a chat model for conversational interaction"""
     print("\n==============================")
     print(f"CHAT MODEL STARTED: {model}")
@@ -56,10 +144,21 @@ def run_chat_model(model, prompt, system_prompt=None, history=None):
 
     start = time.time()
 
-    response = ollama.chat(
-        model=model,
-        messages=_build_messages(prompt, system_prompt=system_prompt, history=history),
+    response_text = _run_with_stream_fallback(
+        model,
+        prompt,
+        system_prompt=system_prompt,
+        history=history,
+        stream=stream,
     )
+
+    if stream:
+        print()
+        end = time.time()
+        print(f"CHAT MODEL FINISHED: {model}")
+        print(f"TIME TAKEN: {round(end - start,2)} seconds")
+        print("==============================\n")
+        return response_text
 
     end = time.time()
 
@@ -67,4 +166,4 @@ def run_chat_model(model, prompt, system_prompt=None, history=None):
     print(f"TIME TAKEN: {round(end - start,2)} seconds")
     print("==============================\n")
 
-    return response["message"]["content"]
+    return response_text

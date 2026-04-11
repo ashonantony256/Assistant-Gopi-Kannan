@@ -21,3 +21,13 @@ def choose_model(task, available_models=None):
         return available_models[0]
 
     return preferred[0]
+
+
+def resolve_model(task, available_models=None, override_model=None):
+    if override_model:
+        if not available_models:
+            return override_model
+        if override_model in set(available_models):
+            return override_model
+
+    return choose_model(task, available_models=available_models)

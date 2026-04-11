@@ -1,11 +1,10 @@
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-$shimDir = Join-Path $env:USERPROFILE ".Gopi\bin"
-$shimPath = Join-Path $shimDir "Gopi.cmd"
-
-New-Item -ItemType Directory -Force -Path $shimDir | Out-Null
-
+$shimDirs = @(
+    (Join-Path $env:USERPROFILE ".jarvis\bin"),
+    (Join-Path $env:USERPROFILE ".Gopi\bin")
+)
 $shimContent = @"
 @echo off
 set "Gopi_ROOT=$repoRoot"
@@ -17,7 +16,11 @@ if exist "%Gopi_ROOT%\Gopi.py" (
 )
 "@
 
-Set-Content -Path $shimPath -Value $shimContent -Encoding ASCII
+foreach ($shimDir in $shimDirs) {
+    New-Item -ItemType Directory -Force -Path $shimDir | Out-Null
+    $shimPath = Join-Path $shimDir "Gopi.cmd"
+    Set-Content -Path $shimPath -Value $shimContent -Encoding ASCII
+}
 
 $currentUserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if (-not $currentUserPath) {
@@ -25,15 +28,23 @@ if (-not $currentUserPath) {
 }
 
 $pathEntries = $currentUserPath -split ";" | Where-Object { $_ -ne "" }
-$alreadyPresent = $pathEntries | Where-Object { $_.TrimEnd("\\") -ieq $shimDir.TrimEnd("\\") }
+$updatedPath = $currentUserPath
 
-if (-not $alreadyPresent) {
-    $newPath = if ($currentUserPath.Trim()) { "$currentUserPath;$shimDir" } else { $shimDir }
-    [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
-    Write-Host "Added to user PATH: $shimDir"
-} else {
-    Write-Host "Already in user PATH: $shimDir"
+foreach ($shimDir in $shimDirs) {
+    $alreadyPresent = $pathEntries | Where-Object { $_.TrimEnd("\\") -ieq $shimDir.TrimEnd("\\") }
+    if (-not $alreadyPresent) {
+        $updatedPath = if ($updatedPath.Trim()) { "$updatedPath;$shimDir" } else { $shimDir }
+        Write-Host "Added to user PATH: $shimDir"
+    } else {
+        Write-Host "Already in user PATH: $shimDir"
+    }
 }
+
+if ($updatedPath -ne $currentUserPath) {
+    [Environment]::SetEnvironmentVariable("Path", $updatedPath, "User")
+}
+
+$env:Path = if ($env:Path.Trim()) { "$updatedPath;$env:Path" } else { $updatedPath }
 
 Write-Host "Installed command: Gopi"
 Write-Host "Open a new terminal and run: Gopi"
