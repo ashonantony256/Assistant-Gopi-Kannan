@@ -117,7 +117,7 @@ def run_chat(prompt, context, available_models):
     print(f"CHAT TURN COMPLETE")
     print(f"===================================\n")
 
-def main():
+def run_cli():
     # Use the current working directory where the command is run, not where the script is located
     cwd = os.getcwd()
 
@@ -292,6 +292,27 @@ def main():
         sys.exit(0)
 
     _save_context(memory_manager, context)
+
+
+def main():
+    cwd = os.getcwd()
+
+    if "--cli" in sys.argv:
+        run_cli()
+        return
+
+    try:
+        from ui import run_tui_app
+
+        run_tui_app(cwd)
+    except ModuleNotFoundError as exc:
+        missing = str(exc)
+        if "textual" in missing:
+            print("\nTextual is not installed. Falling back to classic CLI mode.")
+            print("Install TUI dependency with: pip install textual\n")
+            run_cli()
+            return
+        raise
 
 
 if __name__ == "__main__":

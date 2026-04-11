@@ -103,11 +103,12 @@ def _run_with_stream_fallback(model, prompt, system_prompt=None, history=None, s
     return fallback_text
 
 
-def run_model(model, prompt, system_prompt=None, history=None, stream=False):
+def run_model(model, prompt, system_prompt=None, history=None, stream=False, verbose=True):
 
-    print("\n==============================")
-    print(f"MODEL STARTED: {model}")
-    print("==============================")
+    if verbose:
+        print("\n==============================")
+        print(f"MODEL STARTED: {model}")
+        print("==============================")
 
     start = time.time()
 
@@ -120,27 +121,31 @@ def run_model(model, prompt, system_prompt=None, history=None, stream=False):
     )
 
     if stream:
-        print()
+        if verbose:
+            print()
         end = time.time()
-        print(f"MODEL FINISHED: {model}")
-        print(f"TIME TAKEN: {round(end - start,2)} seconds")
-        print("==============================\n")
+        if verbose:
+            print(f"MODEL FINISHED: {model}")
+            print(f"TIME TAKEN: {round(end - start,2)} seconds")
+            print("==============================\n")
         return response_text
 
     end = time.time()
 
-    print(f"MODEL FINISHED: {model}")
-    print(f"TIME TAKEN: {round(end - start,2)} seconds")
-    print("==============================\n")
+    if verbose:
+        print(f"MODEL FINISHED: {model}")
+        print(f"TIME TAKEN: {round(end - start,2)} seconds")
+        print("==============================\n")
 
     return response_text
 
 
-def run_chat_model(model, prompt, system_prompt=None, history=None, stream=True):
+def run_chat_model(model, prompt, system_prompt=None, history=None, stream=True, verbose=True):
     """Run a chat model for conversational interaction"""
-    print("\n==============================")
-    print(f"CHAT MODEL STARTED: {model}")
-    print("==============================")
+    if verbose:
+        print("\n==============================")
+        print(f"CHAT MODEL STARTED: {model}")
+        print("==============================")
 
     start = time.time()
 
@@ -153,17 +158,20 @@ def run_chat_model(model, prompt, system_prompt=None, history=None, stream=True)
     )
 
     if stream:
-        print()
+        if verbose:
+            print()
         end = time.time()
-        print(f"CHAT MODEL FINISHED: {model}")
-        print(f"TIME TAKEN: {round(end - start,2)} seconds")
-        print("==============================\n")
+        if verbose:
+            print(f"CHAT MODEL FINISHED: {model}")
+            print(f"TIME TAKEN: {round(end - start,2)} seconds")
+            print("==============================\n")
         return response_text
 
     end = time.time()
 
-    print(f"CHAT MODEL FINISHED: {model}")
-    print(f"TIME TAKEN: {round(end - start,2)} seconds")
-    print("==============================\n")
+    if verbose:
+        print(f"CHAT MODEL FINISHED: {model}")
+        print(f"TIME TAKEN: {round(end - start,2)} seconds")
+        print("==============================\n")
 
     return response_text

@@ -30,6 +30,12 @@ Recent improvements include shared session context between chat/task, model fall
 pip install ollama
 ```
 
+- For the interactive terminal UI (TUI):
+
+```bash
+pip install textual
+```
+
 - Preferred models in `router.py` (fallback is automatic based on what is installed in Ollama):
 
 ```text
@@ -54,6 +60,12 @@ From the repository root:
 
 ```bash
 python Gopi.py
+```
+
+This launches the TUI by default (if `textual` is installed). To force classic CLI mode:
+
+```bash
+python Gopi.py --cli
 ```
 
 On Windows, you can also use:
@@ -97,7 +109,20 @@ Commands:
 - `history` - show recent task runs
 - `execute` - run the current saved plan from chat/plan mode
 - `replay <n>` - rerun a previous task from history
+- `interrupt` - interrupt active chat generation
 - `exit` or `quit` - stop Gopi
+
+In TUI mode, type the same commands in the input bar. Use `help` to list commands.
+
+TUI quick keys:
+
+- `Ctrl+T` - toggle chat/task mode
+- `Ctrl+M` - show available models
+- `Ctrl+O` - toggle online/offline mode
+- `Ctrl+E` - execute current saved plan
+- `Ctrl+H` - show task history
+- `Ctrl+X` - interrupt active chat generation
+- `Ctrl+C` - quit
 
 ## Notes
 
@@ -109,6 +134,3 @@ Commands:
 - Web search is API-free and only uses approved sources such as Python docs, MDN, GitHub, Wikipedia, Reddit, and selected official docs.
 - Only cleaned text is shown for web search results; raw HTML is never printed.
 - Search actions are allowed only when online mode is enabled. Offline mode blocks all web searches.
-
-
-install script: powershell -ExecutionPolicy Bypass -File .\install-Gopi-command.ps1
