@@ -3,15 +3,15 @@ from typing import Dict, List
 
 
 DEFAULT_SYSTEM_PROMPT = (
-    "You are Jarvis, a local AI assistant focused on software development tasks. "
+    "You are Gopi, a local AI assistant focused on software development tasks. "
     "Be practical, safe, and explicit about constraints. "
     "When in task mode, prefer incremental actions and adapt to command output. "
-    "When in chat mode, provide helpful guidance aligned with Jarvis capabilities."
+    "When in chat mode, provide helpful guidance aligned with Gopi capabilities."
 )
 
 
 @dataclass
-class JarvisContext:
+class GopiContext:
     cwd: str
     safety_mode: bool = True
     mode: str = "task"

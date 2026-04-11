@@ -1,4 +1,4 @@
-# Jarvis-Ai
+# Gopi-Ai
 
 A local AI assistant that uses Ollama models for two modes:
 
@@ -9,15 +9,15 @@ Recent improvements include shared session context between chat/task, model fall
 
 ## Project Structure
 
-- `jarvis.py` - CLI entry point and mode switching (`task`/`chat`)
+- `Gopi.py` - CLI entry point and mode switching (`task`/`chat`)
 - `agent.py` - task loop (plan -> action -> execute)
 - `router.py` - model selection by task type
 - `ollama_client.py` - wrapper around Ollama chat calls
 - `context.py` - shared runtime context (identity, chat/task session state)
-- `memory_manager.py` - lightweight session persistence (`~/.jarvis/session/`)
+- `memory_manager.py` - lightweight session persistence (`~/.Gopi/session/`)
 - `tools/files.py` - file read/write/list helpers
 - `tools/terminal.py` - terminal command execution helper
-- `jarvis.bat` - Windows launcher
+- `Gopi.bat` - Windows launcher
 
 ## Requirements
 
@@ -52,35 +52,35 @@ ollama pull gemma2:2b
 From the repository root:
 
 ```bash
-python jarvis.py
+python Gopi.py
 ```
 
 On Windows, you can also use:
 
 ```bat
-jarvis.bat
+Gopi.bat
 ```
 
-## Global `jarvis` Command (Windows)
+## Global `Gopi` Command (Windows)
 
-To run Jarvis from any directory as `jarvis`, run this once from the repo root:
+To run Gopi from any directory as `Gopi`, run this once from the repo root:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install-jarvis-command.ps1
+powershell -ExecutionPolicy Bypass -File .\install-Gopi-command.ps1
 ```
 
 Then open a new terminal and run:
 
 ```powershell
-jarvis
+Gopi
 ```
 
 ## Usage
 
-When started, Jarvis shows two modes:
+When started, Gopi shows two modes:
 
-- `jarvis-task>` for autonomous task execution
-- `jarvis-chat>` for conversation mode
+- `Gopi-task>` for autonomous task execution
+- `Gopi-chat>` for conversation mode
 
 Commands:
 
@@ -89,12 +89,12 @@ Commands:
 - `safe on` - block risky commands in task execution
 - `safe off` - allow risky commands in task execution
 - `safe status` - show current safety mode state
-- `exit` or `quit` - stop Jarvis
+- `exit` or `quit` - stop Gopi
 
 ## Notes
 
 - Task mode executes shell commands with `shell=True` and writes files directly.
 - Use in trusted directories and review prompts carefully.
-- Current working directory is where you launch `jarvis.py` from.
+- Current working directory is where you launch `Gopi.py` from.
 - Task mode now performs preflight directory-awareness for mutation workflows and may reject `DONE` when required run/start verification has not succeeded.
-- Session memory is persisted for continuity between restarts at `~/.jarvis/session/session-memory.json`.
+- Session memory is persisted for continuity between restarts at `~/.Gopi/session/session-memory.json`.

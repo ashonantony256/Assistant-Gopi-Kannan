@@ -1,18 +1,18 @@
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-$shimDir = Join-Path $env:USERPROFILE ".jarvis\bin"
-$shimPath = Join-Path $shimDir "jarvis.cmd"
+$shimDir = Join-Path $env:USERPROFILE ".Gopi\bin"
+$shimPath = Join-Path $shimDir "Gopi.cmd"
 
 New-Item -ItemType Directory -Force -Path $shimDir | Out-Null
 
 $shimContent = @"
 @echo off
-set "JARVIS_ROOT=$repoRoot"
-if exist "%JARVIS_ROOT%\jarvis.py" (
-    py -3 "%JARVIS_ROOT%\jarvis.py" %*
+set "Gopi_ROOT=$repoRoot"
+if exist "%Gopi_ROOT%\Gopi.py" (
+    py -3 "%Gopi_ROOT%\Gopi.py" %*
 ) else (
-    echo Jarvis installation is broken. Could not find: %JARVIS_ROOT%\jarvis.py
+    echo Gopi installation is broken. Could not find: %Gopi_ROOT%\Gopi.py
     exit /b 1
 )
 "@
@@ -35,5 +35,5 @@ if (-not $alreadyPresent) {
     Write-Host "Already in user PATH: $shimDir"
 }
 
-Write-Host "Installed command: jarvis"
-Write-Host "Open a new terminal and run: jarvis"
+Write-Host "Installed command: Gopi"
+Write-Host "Open a new terminal and run: Gopi"

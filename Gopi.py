@@ -3,19 +3,19 @@ import sys
 from agent import run_task
 from router import choose_model
 from ollama_client import get_available_models, run_chat_model
-from context import JarvisContext
+from context import GopiContext
 from memory_manager import SessionMemoryManager
 
 
 def _session_memory_path():
-    return os.path.join(os.path.expanduser("~"), ".jarvis", "session")
+    return os.path.join(os.path.expanduser("~"), ".Gopi", "session")
 
 
 def _load_context(cwd):
     manager = SessionMemoryManager(_session_memory_path())
     snapshot = manager.load()
 
-    context = JarvisContext(cwd=cwd)
+    context = GopiContext(cwd=cwd)
     if snapshot:
         context.chat_history = snapshot.get("chat_history", [])[-20:]
         context.task_summaries = snapshot.get("task_summaries", [])[-15:]
@@ -60,7 +60,7 @@ def main():
     # Use the current working directory where the command is run, not where the script is located
     cwd = os.getcwd()
 
-    print(f"\nJarvis AI Assistant")
+    print(f"\nGopi AI Assistant")
     print(f"Active in: {cwd}")
     print(
         "Commands: 'chat' for conversation mode, 'task' for task mode, "
@@ -76,7 +76,7 @@ def main():
     try:
         while True:
             if chat_mode:
-                prompt = input("jarvis-chat> ")
+                prompt = input("Gopi-chat> ")
 
                 if prompt in ["exit", "quit", "task"]:
                     if prompt in ["exit", "quit"]:
@@ -89,7 +89,7 @@ def main():
                 run_chat(prompt, context, available_models)
                 _save_context(memory_manager, context)
             else:
-                prompt = input("jarvis-task> ")
+                prompt = input("Gopi-task> ")
 
                 if prompt in ["exit", "quit"]:
                     break
@@ -118,7 +118,7 @@ def main():
                 _save_context(memory_manager, context)
 
     except KeyboardInterrupt:
-        print("\n\n[Jarvis interrupted by user - Ctrl+C]")
+        print("\n\n[Gopi interrupted by user - Ctrl+C]")
         print("Exiting...\n")
         _save_context(memory_manager, context)
         sys.exit(0)
