@@ -275,7 +275,6 @@ STDERR:
         model = resolve_model(
             "plan",
             available_models=available_models,
-            override_model=getattr(context, "current_model", None) if context else None,
         )
 
         if active_plan:
@@ -330,6 +329,9 @@ IMPORTANT:
         preflight_done = False
         repeated_failure_counts = {}
         requires_run_success = requires_run_verification(prompt)
+        no_progress_streak = 0
+        max_no_progress_streak = 10
+        failure_reason = ""
 
         def append_step_history(action_type, target, status, details):
             nonlocal executed_commands
@@ -373,6 +375,7 @@ IMPORTANT:
             step_count += 1
 
             if step_count > 50:
+                failure_reason = "Too many steps"
                 print("STOPPING: Too many steps")
                 break
 
@@ -391,7 +394,6 @@ IMPORTANT:
                 model = resolve_model(
                     "debug" if debug_mode else "code",
                     available_models=available_models,
-                    override_model=getattr(context, "current_model", None) if context else None,
                 )
 
                 if debug_mode:
@@ -520,6 +522,11 @@ CRITICAL RULES:
             if not action:
                 print("INVALID ACTION FORMAT — retrying...\n")
                 last_step_result = "Invalid model response format (no executable action found)."
+                no_progress_streak += 1
+                if no_progress_streak >= max_no_progress_streak:
+                    failure_reason = "Repeated invalid action format"
+                    print("STOPPING: Repeated invalid model actions\n")
+                    break
                 step_end = time.time()
                 print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
                 continue
@@ -543,6 +550,11 @@ CRITICAL RULES:
                     last_error_message = "blocked-by-safety-mode"
                     append_step_history("RUN", cmd, "blocked", last_step_result)
                     print("COMMAND BLOCKED BY SAFETY MODE\n")
+                    no_progress_streak += 1
+                    if no_progress_streak >= max_no_progress_streak:
+                        failure_reason = "Repeated blocked RUN commands"
+                        print("STOPPING: Too many blocked commands\n")
+                        break
                     step_end = time.time()
                     print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
                     continue
@@ -551,6 +563,11 @@ CRITICAL RULES:
                     last_step_result = "RUN rejected: preflight directory context missing. Use READ: . before mutating commands."
                     append_step_history("RUN", cmd, "rejected", last_step_result)
                     print("RUN REJECTED - PREFLIGHT REQUIRED\n")
+                    no_progress_streak += 1
+                    if no_progress_streak >= max_no_progress_streak:
+                        failure_reason = "Repeated preflight rejection"
+                        print("STOPPING: Too many preflight rejections\n")
+                        break
                     step_end = time.time()
                     print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
                     continue
@@ -562,6 +579,11 @@ CRITICAL RULES:
                     )
                     append_step_history("RUN", cmd, "rejected", last_step_result)
                     print("RUN REJECTED - REPEATED FAILURE\n")
+                    no_progress_streak += 1
+                    if no_progress_streak >= max_no_progress_streak:
+                        failure_reason = "Repeated debug RUN rejection"
+                        print("STOPPING: Too many repeated command failures\n")
+                        break
                     step_end = time.time()
                     print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
                     continue
@@ -595,6 +617,11 @@ STDERR:
                     repeated_failure_counts[cmd] = repeated_failure_counts.get(cmd, 0) + 1
                     last_action_success = False
                     append_step_history("RUN", cmd, "failure", run_details)
+                    no_progress_streak += 1
+                    if no_progress_streak >= max_no_progress_streak:
+                        failure_reason = "Repeated RUN failures"
+                        print("STOPPING: Too many RUN failures\n")
+                        break
 
                 else:
                     print("COMMAND SUCCESS\n")
@@ -606,6 +633,7 @@ STDERR:
                     if debug_mode:
                         debug_success_since_failure += 1
                     append_step_history("RUN", cmd, "success", run_details)
+                    no_progress_streak = 0
 
             # SEARCH WEB
             elif action.startswith("SEARCH:"):
@@ -616,6 +644,11 @@ STDERR:
                 if not query:
                     last_step_result = "SEARCH rejected: empty query."
                     append_step_history("SEARCH", query, "rejected", last_step_result)
+                    no_progress_streak += 1
+                    if no_progress_streak >= max_no_progress_streak:
+                        failure_reason = "Repeated empty SEARCH"
+                        print("STOPPING: Too many invalid SEARCH actions\n")
+                        break
                     step_end = time.time()
                     print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
                     continue
@@ -627,6 +660,11 @@ STDERR:
                     last_action_success = False
                     append_step_history("SEARCH", query, "blocked", last_step_result)
                     print("SEARCH BLOCKED - OFFLINE MODE\n")
+                    no_progress_streak += 1
+                    if no_progress_streak >= max_no_progress_streak:
+                        failure_reason = "Repeated offline SEARCH attempts"
+                        print("STOPPING: Too many blocked SEARCH actions\n")
+                        break
                     step_end = time.time()
                     print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
                     continue
@@ -643,6 +681,7 @@ STDERR:
                 last_step_result = f"SEARCH '{query}' returned {len(results)} cleaned results."
                 last_action_success = True
                 append_step_history("SEARCH", query, "success", truncate_for_history(cleaned_results))
+                no_progress_streak = 0
 
             # READ FILE
             elif action.startswith("READ:"):
@@ -689,6 +728,7 @@ STDERR:
                             "success",
                             f"Type: directory\nReturned paths:\n{truncate_for_history(content)}",
                         )
+                        no_progress_streak = 0
                     else:
                         content = read_file(target_path)
 
@@ -706,6 +746,7 @@ STDERR:
                             "success",
                             f"Type: file\nContent:\n{truncate_for_history(content)}",
                         )
+                        no_progress_streak = 0
                 except Exception as e:
                     error_message = str(e)
                     print(f"READ FAILED: {error_message}\n")
@@ -715,6 +756,11 @@ STDERR:
                     last_failed_command = f"READ {path}"
                     last_error_message = error_message
                     append_step_history("READ", path, "failure", error_message)
+                    no_progress_streak += 1
+                    if no_progress_streak >= max_no_progress_streak:
+                        failure_reason = "Repeated READ failures"
+                        print("STOPPING: Too many READ failures\n")
+                        break
 
             # WRITE FILE
             elif action.startswith("WRITE:"):
@@ -730,6 +776,11 @@ STDERR:
                     last_step_result = f"WRITE rejected: path traversal is not allowed ('{file_path}')."
                     append_step_history("WRITE", file_path, "rejected", last_step_result)
                     print("WRITE REJECTED - UNSAFE PATH\n")
+                    no_progress_streak += 1
+                    if no_progress_streak >= max_no_progress_streak:
+                        failure_reason = "Repeated unsafe WRITE attempts"
+                        print("STOPPING: Too many unsafe WRITE attempts\n")
+                        break
                     step_end = time.time()
                     print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
                     continue
@@ -738,6 +789,11 @@ STDERR:
                     last_step_result = "WRITE rejected: preflight directory context missing. Use READ: . before write operations."
                     append_step_history("WRITE", file_path, "rejected", last_step_result)
                     print("WRITE REJECTED - PREFLIGHT REQUIRED\n")
+                    no_progress_streak += 1
+                    if no_progress_streak >= max_no_progress_streak:
+                        failure_reason = "Repeated WRITE preflight rejection"
+                        print("STOPPING: Too many WRITE preflight rejections\n")
+                        break
                     step_end = time.time()
                     print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
                     continue
@@ -764,6 +820,7 @@ STDERR:
                         "success",
                         f"Wrote {len(content)} chars\nContent:\n{truncate_for_history(content)}",
                     )
+                    no_progress_streak = 0
 
                     print("FILE UPDATED\n")
                 except Exception as e:
@@ -775,6 +832,11 @@ STDERR:
                     last_failed_command = f"WRITE {file_path}"
                     last_error_message = error_message
                     append_step_history("WRITE", file_path, "failure", error_message)
+                    no_progress_streak += 1
+                    if no_progress_streak >= max_no_progress_streak:
+                        failure_reason = "Repeated WRITE failures"
+                        print("STOPPING: Too many WRITE failures\n")
+                        break
 
             # DONE
             elif action.strip() == "DONE":
@@ -801,6 +863,11 @@ STDERR:
                     print(f"{done_rejection_reason}\n")
                     last_step_result = done_rejection_reason
                     append_step_history("DONE", "task", "rejected", done_rejection_reason)
+                    no_progress_streak += 1
+                    if no_progress_streak >= max_no_progress_streak:
+                        failure_reason = "Repeated DONE rejection"
+                        print("STOPPING: Too many rejected DONE attempts\n")
+                        break
                     step_end = time.time()
                     print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
                     continue
@@ -810,6 +877,7 @@ STDERR:
                     context.add_task_summary(
                         f"Task: {prompt[:80]} | actions={executed_action_count} | runs={successful_run_count} | debug={'on' if debug_mode else 'off'}"
                     )
+                no_progress_streak = 0
                 break
 
             # RESUME
@@ -827,6 +895,11 @@ STDERR:
             else:
 
                 print("INVALID ACTION FORMAT — retrying...\n")
+                no_progress_streak += 1
+                if no_progress_streak >= max_no_progress_streak:
+                    failure_reason = "Repeated invalid action format"
+                    print("STOPPING: Too many invalid action responses\n")
+                    break
 
             step_end = time.time()
 
@@ -842,11 +915,15 @@ STDERR:
         return
 
     if context:
+        if failure_reason:
+            context.add_task_summary(
+                f"Task failed: {prompt[:80]} | actions={executed_action_count} | reason={failure_reason[:80]}"
+            )
         context.add_task_history(
             {
                 "prompt": prompt,
                 "plan": plan,
-                "status": "completed",
+                "status": "failed" if failure_reason else "completed",
                 "actions": str(executed_action_count),
                 "runs": str(successful_run_count),
                 "online_mode": str(bool(getattr(context, "online_mode", True))),

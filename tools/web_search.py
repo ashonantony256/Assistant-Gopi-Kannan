@@ -74,10 +74,22 @@ ALLOWED_SOURCES: Dict[str, SourceSpec] = {
         allowed_domains=("ollama.com",),
         max_results=3,
     ),
+    "bing": SourceSpec(
+        name="Bing",
+        search_url="https://www.bing.com/search?q={query}",
+        allowed_domains=("bing.com", "www.bing.com"),
+        max_results=3,
+    ),
+    "duckduckgo": SourceSpec(
+        name="DuckDuckGo",
+        search_url="https://duckduckgo.com/?q={query}",
+        allowed_domains=("duckduckgo.com", "www.duckduckgo.com"),
+        max_results=3,
+    ),
 }
 
 
-DEFAULT_SOURCE_ORDER = ["python", "mdn", "github", "wikipedia", "reddit", "node", "react", "microsoft", "ollama"]
+DEFAULT_SOURCE_ORDER = ["bing", "duckduckgo", "python", "mdn", "github", "wikipedia", "reddit", "node", "react", "microsoft", "ollama"]
 
 _CACHE: Dict[str, Dict[str, object]] = {}
 _CACHE_TTL_SECONDS = 600
@@ -141,6 +153,8 @@ def _fetch_url(url: str, timeout_seconds: int = 15) -> str:
             ["curl", "-L", "-sS", "--max-time", str(timeout_seconds), "-A", "Gopi-AI/1.0", url],
             capture_output=True,
             text=True,
+            encoding='utf-8',
+            errors='ignore',
             check=False,
         )
         if result.returncode == 0 and result.stdout.strip():
@@ -148,15 +162,18 @@ def _fetch_url(url: str, timeout_seconds: int = 15) -> str:
     except Exception:
         pass
 
-    request = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "Gopi-AI/1.0",
-            "Accept": "text/html,application/xhtml+xml",
-        },
-    )
-    with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
-        return response.read().decode("utf-8", errors="ignore")
+    try:
+        request = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Gopi-AI/1.0",
+                "Accept": "text/html,application/xhtml+xml",
+            },
+        )
+        with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
+            return response.read().decode("utf-8", errors="ignore")
+    except Exception:
+        return ""
 
 
 def _normalize_url(base_url: str, href: str) -> str:

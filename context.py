@@ -15,6 +15,8 @@ DEFAULT_SYSTEM_PROMPT = (
 
 @dataclass
 class GopiContext:
+    VALID_MODES = {"chat", "plan", "task"}
+
     cwd: str
     safety_mode: bool = True
     online_mode: bool = True
@@ -25,6 +27,10 @@ class GopiContext:
     chat_history: List[Dict[str, str]] = field(default_factory=list)
     task_summaries: List[str] = field(default_factory=list)
     task_history: List[Dict[str, str]] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if self.mode not in self.VALID_MODES:
+            self.mode = "task"
 
     def add_chat_turn(self, user_text: str, assistant_text: str) -> None:
         self.chat_history.append({"role": "user", "content": user_text})
@@ -48,6 +54,26 @@ class GopiContext:
 
     def set_current_plan(self, plan_text: str) -> None:
         self.current_plan = plan_text.strip()
+
+    def set_mode(self, mode: str) -> None:
+        mode_value = (mode or "").strip().lower()
+        if mode_value in self.VALID_MODES:
+            self.mode = mode_value
+
+    def clear_plan(self) -> None:
+        self.current_plan = ""
+
+    def clear_session_state(self, preserve_preferences: bool = True) -> None:
+        self.chat_history = []
+        self.task_summaries = []
+        self.task_history = []
+        self.current_plan = ""
+
+        if not preserve_preferences:
+            self.safety_mode = True
+            self.online_mode = True
+            self.current_model = None
+            self.mode = "task"
 
     def build_session_summary(self) -> str:
         recent_tasks = self.task_summaries[-3:]

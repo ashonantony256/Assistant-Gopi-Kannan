@@ -1,1 +1,1 @@
-from .tui_app import run_tui_app
+# TUI removed - CLI mode only

@@ -12,6 +12,20 @@ from context import GopiContext
 from memory_manager import SessionMemoryManager
 from ollama_client import get_available_models, run_chat_model
 from router import resolve_model
+from tools.web_search import search_web, format_search_results
+
+
+def _needs_web_search(prompt_text: str) -> bool:
+    """Check if a prompt needs web search (time-sensitive query)"""
+    if not prompt_text:
+        return False
+    
+    lower = prompt_text.lower()
+    time_hints = ("latest", "current", "today", "now", "2024", "2025", "2026", "2027", "2028",
+                  "this week", "this month", "this year", "recent", "new", "breaking",
+                  "what's new", "update", "version", "release", "upcoming", "scheduled")
+    
+    return any(hint in lower for hint in time_hints)
 
 
 def _session_memory_path():
@@ -19,7 +33,7 @@ def _session_memory_path():
 
 
 def _load_context(cwd):
-    manager = SessionMemoryManager(_session_memory_path())
+    manager = SessionMemoryManager(_session_memory_path(), project_cwd=cwd)
     snapshot = manager.load()
 
     context = GopiContext(cwd=cwd)
@@ -31,8 +45,15 @@ def _load_context(cwd):
         context.current_model = snapshot.get("current_model")
         context.current_plan = snapshot.get("current_plan", "")
         context.task_history = snapshot.get("task_history", [])[-20:]
+        context.set_mode(snapshot.get("mode", "task"))
 
     return context, manager
+
+
+def _clear_session_memory(context, manager):
+    context.clear_session_state(preserve_preferences=True)
+    manager.clear()
+    _save_context(manager, context)
 
 
 def _save_context(manager, context):
@@ -43,6 +64,7 @@ def _save_context(manager, context):
             "task_summaries": context.task_summaries,
             "safety_mode": context.safety_mode,
             "online_mode": context.online_mode,
+            "mode": context.mode,
             "current_model": context.current_model,
             "current_plan": context.current_plan,
             "task_history": context.task_history,
@@ -119,10 +141,11 @@ class GopiTuiApp(App):
 
     BINDINGS = [
         ("ctrl+c", "quit", "Quit"),
-        ("ctrl+t", "toggle_mode", "Chat/Task"),
+        ("ctrl+t", "toggle_mode", "Mode"),
         ("ctrl+o", "toggle_online", "Online"),
         ("ctrl+m", "show_models", "Models"),
         ("ctrl+e", "execute_plan", "Execute"),
+        ("ctrl+l", "clear_plan", "Clear Plan"),
         ("ctrl+h", "show_history", "History"),
         ("ctrl+x", "interrupt_chat", "Interrupt Chat"),
     ]
@@ -146,7 +169,7 @@ class GopiTuiApp(App):
                 yield Static(id="plan")
                 yield RichLog(id="activity", wrap=True, highlight=False, markup=False)
         yield Input(
-            placeholder="Message or command (help). Shortcuts: Ctrl+T mode, Ctrl+M models, Ctrl+E execute",
+            placeholder="Message or command (help). Shortcuts: Ctrl+T mode, Ctrl+M models, Ctrl+E execute, Ctrl+L clear-plan",
             id="input",
         )
         yield Footer()
@@ -161,6 +184,14 @@ class GopiTuiApp(App):
         if not clean:
             return
         self.query_one(f"#{panel}", RichLog).write(clean)
+
+    def _append_stream_chunk(self, panel, text):
+        """Append text to the last line of a panel (for streaming/live update)"""
+        if not text:
+            return
+        widget = self.query_one(f"#{panel}", RichLog)
+        # Append streaming text directly to the output
+        widget.write(text, crop=False)
 
     def append_stream_text(self, panel, text):
         if panel != "activity":
@@ -271,11 +302,18 @@ class GopiTuiApp(App):
         self.append_to_panel("conversation", f"You: {text}")
         if self.context.mode == "chat":
             self._run_chat(text)
+        elif self.context.mode == "plan":
+            self._run_plan(text)
         else:
             self._run_task(text, None)
 
     def action_toggle_mode(self):
-        self.context.mode = "task" if self.context.mode == "chat" else "chat"
+        cycle = ["chat", "plan", "task"]
+        try:
+            index = cycle.index(self.context.mode)
+        except ValueError:
+            index = 0
+        self.context.set_mode(cycle[(index + 1) % len(cycle)])
         _save_context(self.memory_manager, self.context)
         self.update_status()
         self.append_to_panel("activity", f"Mode switched to {self.context.mode}")
@@ -298,6 +336,12 @@ class GopiTuiApp(App):
     def action_show_history(self):
         self._show_history()
 
+    def action_clear_plan(self):
+        self.context.clear_plan()
+        _save_context(self.memory_manager, self.context)
+        self.update_plan_panel()
+        self.append_to_panel("activity", "Saved plan cleared")
+
     def action_interrupt_chat(self):
         self._interrupt_chat()
 
@@ -311,8 +355,8 @@ class GopiTuiApp(App):
         if text in ["help", "/help"]:
             self.append_to_panel(
                 "activity",
-                "Commands: chat | task | model | model <n|name> | online on/off/status | "
-                "safe on/off/status | execute | history | replay <n> | interrupt | quit",
+                "Commands: chat | plan | task | model | model <n|name> | online on/off/status | "
+                "safe on/off/status | execute | clear-plan | clear | history | replay <n> | interrupt | quit",
             )
             return True
 
@@ -321,17 +365,38 @@ class GopiTuiApp(App):
             return True
 
         if text == "chat":
-            self.context.mode = "chat"
+            self.context.set_mode("chat")
             self.update_status()
             _save_context(self.memory_manager, self.context)
             self.append_to_panel("activity", "Mode switched to chat")
             return True
 
+        if text == "plan":
+            self.context.set_mode("plan")
+            self.update_status()
+            _save_context(self.memory_manager, self.context)
+            self.append_to_panel("activity", "Mode switched to plan")
+            return True
+
         if text == "task":
-            self.context.mode = "task"
+            self.context.set_mode("task")
             self.update_status()
             _save_context(self.memory_manager, self.context)
             self.append_to_panel("activity", "Mode switched to task")
+            return True
+
+        if text in ["clear-plan", "plan clear"]:
+            self.context.clear_plan()
+            _save_context(self.memory_manager, self.context)
+            self.update_plan_panel()
+            self.append_to_panel("activity", "Saved plan cleared")
+            return True
+
+        if text in ["clear", "reset"]:
+            _clear_session_memory(self.context, self.memory_manager)
+            self.update_plan_panel()
+            self.update_status()
+            self.append_to_panel("activity", "Session memory cleared for this project")
             return True
 
         if text == "safe on":
@@ -387,6 +452,9 @@ class GopiTuiApp(App):
             return True
 
         if text == "execute":
+            if self.context.mode == "plan":
+                self.append_to_panel("activity", "Plan mode is plan-only. Switch to task mode to execute.")
+                return True
             if not self.context.current_plan.strip():
                 self.append_to_panel("activity", "No saved plan to execute")
                 return True
@@ -499,9 +567,26 @@ class GopiTuiApp(App):
                 )
                 self.call_from_thread(self.append_to_panel, "activity", f"[chat] model={model}")
 
+                # Background web search for online mode if needed
+                search_context = ""
+                if self.context.online_mode and _needs_web_search(prompt):
+                    self.call_from_thread(self.append_to_panel, "activity", "[chat] searching web in background...")
+                    try:
+                        results = search_web(prompt)
+                        if results:
+                            search_context = format_search_results(results)
+                            self.call_from_thread(self.append_to_panel, "activity", f"[chat] found {len(results)} web results")
+                    except Exception as e:
+                        self.call_from_thread(self.append_to_panel, "activity", f"[chat] web search skipped ({type(e).__name__})")
+
+                # Prepare prompt with search context if available
+                final_prompt = prompt
+                if search_context:
+                    final_prompt = f"Web search results:\n{search_context}\n\nUser question:\n{prompt}"
+
                 response = run_chat_model(
                     model,
-                    prompt,
+                    final_prompt,
                     system_prompt=self.context.system_prompt,
                     history=self.context.chat_history,
                     stream=False,
@@ -528,6 +613,65 @@ class GopiTuiApp(App):
                     self.call_from_thread(self.append_to_panel, "activity", "[chat] complete")
                     self.call_from_thread(self.update_status)
                     self.busy = False
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _run_plan(self, prompt):
+        self.busy = True
+        self.context.set_mode("plan")
+        self.update_status()
+        self.append_to_panel("activity", "[plan] started")
+
+        def worker():
+            try:
+                model = resolve_model(
+                    "plan",
+                    available_models=self.available_models,
+                    override_model=self.context.current_model,
+                )
+                self.call_from_thread(self.append_to_panel, "activity", f"[plan] model={model}")
+
+                # Background web search for online mode if needed
+                search_context = ""
+                if self.context.online_mode and _needs_web_search(prompt):
+                    self.call_from_thread(self.append_to_panel, "activity", "[plan] searching web in background...")
+                    try:
+                        results = search_web(prompt)
+                        if results:
+                            search_context = format_search_results(results)
+                            self.call_from_thread(self.append_to_panel, "activity", f"[plan] found {len(results)} web results")
+                    except Exception as e:
+                        self.call_from_thread(self.append_to_panel, "activity", f"[plan] web search skipped ({type(e).__name__})")
+
+                # Prepare prompt with search context if available
+                planning_prompt = (
+                    "Create a concise, practical plan for the user request. "
+                    "Use numbered steps and keep it focused.\n\n"
+                )
+                if search_context:
+                    planning_prompt += f"Context (web search results):\n{search_context}\n\n"
+                planning_prompt += f"User request:\n{prompt}"
+
+                response = run_chat_model(
+                    model,
+                    planning_prompt,
+                    system_prompt=self.context.system_prompt,
+                    history=self.context.chat_history,
+                    stream=False,
+                    verbose=False,
+                )
+
+                self.call_from_thread(self.append_to_panel, "conversation", f"Assistant: {response}")
+                self.context.add_chat_turn(prompt, response)
+                self.context.set_current_plan(response)
+                _save_context(self.memory_manager, self.context)
+                self.call_from_thread(self.update_plan_panel)
+            except Exception as exc:
+                self.call_from_thread(self.append_to_panel, "activity", f"[plan] error: {exc}")
+            finally:
+                self.call_from_thread(self.append_to_panel, "activity", "[plan] complete")
+                self.call_from_thread(self.update_status)
+                self.busy = False
 
         threading.Thread(target=worker, daemon=True).start()
 
