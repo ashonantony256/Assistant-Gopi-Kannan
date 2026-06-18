@@ -90,6 +90,36 @@ def _show_task_history(context):
     print("")
 
 
+def _format_command_preview(preview):
+    lines = [
+        f"Action: {preview.get('action_type', '')}",
+        f"Target: {preview.get('target', '')}",
+        f"Risk: {preview.get('risk', 'low')}",
+        f"Approval Required: {preview.get('requires_approval', False)}",
+    ]
+    details = preview.get("details", "")
+    if details:
+        lines.append("Details:")
+        lines.append(details)
+    return "\n".join(lines)
+
+
+def _cli_command_preview(preview):
+    print("\nCOMMAND PREVIEW")
+    print("--------------------------------")
+    print(_format_command_preview(preview))
+    print("--------------------------------\n")
+
+
+def _cli_command_approval(preview):
+    if not preview.get("requires_approval", False):
+        return True
+
+    _cli_command_preview(preview)
+    choice = input("Approve this step? [y/N]: ").strip().lower()
+    return choice in ["y", "yes"]
+
+
 def run_chat(prompt, context, available_models):
     """Run a chat conversation with session context."""
     model = resolve_model(
@@ -187,7 +217,15 @@ def run_cli():
 
                     print(f"\nReplaying task: {replay_prompt}\n")
                     context.mode = "task"
-                    run_task(replay_prompt, cwd, context=context, available_models=available_models, plan_text=replay_plan)
+                    run_task(
+                        replay_prompt,
+                        cwd,
+                        context=context,
+                        available_models=available_models,
+                        plan_text=replay_plan,
+                        command_approval_callback=_cli_command_approval,
+                        command_preview_callback=_cli_command_preview,
+                    )
                     _save_context(memory_manager, context)
                     continue
                 elif prompt == "execute":
@@ -197,7 +235,15 @@ def run_cli():
 
                     print("\nExecuting saved plan from current context...\n")
                     context.mode = "task"
-                    run_task(context.current_plan, cwd, context=context, available_models=available_models, plan_text=context.current_plan)
+                    run_task(
+                        context.current_plan,
+                        cwd,
+                        context=context,
+                        available_models=available_models,
+                        plan_text=context.current_plan,
+                        command_approval_callback=_cli_command_approval,
+                        command_preview_callback=_cli_command_preview,
+                    )
                     _save_context(memory_manager, context)
                     continue
 
@@ -266,7 +312,15 @@ def run_cli():
 
                     print(f"\nReplaying task: {replay_prompt}\n")
                     context.mode = "task"
-                    run_task(replay_prompt, cwd, context=context, available_models=available_models, plan_text=replay_plan)
+                    run_task(
+                        replay_prompt,
+                        cwd,
+                        context=context,
+                        available_models=available_models,
+                        plan_text=replay_plan,
+                        command_approval_callback=_cli_command_approval,
+                        command_preview_callback=_cli_command_preview,
+                    )
                     _save_context(memory_manager, context)
                     continue
                 elif prompt == "execute":
@@ -276,13 +330,28 @@ def run_cli():
 
                     print("\nExecuting saved plan from current context...\n")
                     context.mode = "task"
-                    run_task(context.current_plan, cwd, context=context, available_models=available_models, plan_text=context.current_plan)
+                    run_task(
+                        context.current_plan,
+                        cwd,
+                        context=context,
+                        available_models=available_models,
+                        plan_text=context.current_plan,
+                        command_approval_callback=_cli_command_approval,
+                        command_preview_callback=_cli_command_preview,
+                    )
                     _save_context(memory_manager, context)
                     continue
 
                 print(f"\nExecuting task: {prompt}")
                 context.mode = "task"
-                run_task(prompt, cwd, context=context, available_models=available_models)
+                run_task(
+                    prompt,
+                    cwd,
+                    context=context,
+                    available_models=available_models,
+                    command_approval_callback=_cli_command_approval,
+                    command_preview_callback=_cli_command_preview,
+                )
                 _save_context(memory_manager, context)
 
     except KeyboardInterrupt:

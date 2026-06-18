@@ -14,6 +14,20 @@ from ollama_client import get_available_models, run_chat_model
 from router import resolve_model
 
 
+def _format_command_preview(preview):
+    lines = [
+        f"Action: {preview.get('action_type', '')}",
+        f"Target: {preview.get('target', '')}",
+        f"Risk: {preview.get('risk', 'low')}",
+        f"Approval Required: {preview.get('requires_approval', False)}",
+    ]
+    details = preview.get("details", "")
+    if details:
+        lines.append("Details:")
+        lines.append(details)
+    return "\n".join(lines)
+
+
 def _session_memory_path(cwd):
     return os.path.join(cwd, ".gopi", "session")
 
@@ -105,10 +119,17 @@ class GopiTuiApp(App):
     }
 
     #activity {
-        height: 55%;
+        height: 40%;
         border: round #3b4252;
         background: #11141b;
         padding: 0 1;
+    }
+
+    #approval {
+        height: 20%;
+        border: round #b48ead;
+        background: #17131f;
+        padding: 1;
     }
 
     #input {
@@ -131,11 +152,18 @@ class GopiTuiApp(App):
         super().__init__()
         self.cwd = cwd
         self.context, self.memory_manager = _load_context(cwd)
+        self.conversation_entries = list(self.context.chat_history)
         self.available_models = get_available_models()
         self.busy = False
         self.active_chat_run_id = 0
         self.chat_cancel_requested = False
+        self.chat_stream_buffer = ""
+        self.chat_stream_chunk_count = 0
         self._activity_stream_buffer = ""
+        self.awaiting_command_approval = False
+        self.pending_command_preview = None
+        self.pending_approval_event = None
+        self.pending_approval_result = False
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -144,6 +172,7 @@ class GopiTuiApp(App):
             yield RichLog(id="conversation", wrap=True, highlight=False, markup=False)
             with Vertical(id="sidebar"):
                 yield Static(id="plan")
+                yield Static(id="approval")
                 yield RichLog(id="activity", wrap=True, highlight=False, markup=False)
         yield Input(
             placeholder="Message or command (help). Shortcuts: Ctrl+T mode, Ctrl+M models, Ctrl+E execute",
@@ -154,13 +183,80 @@ class GopiTuiApp(App):
     def on_mount(self):
         self.update_status()
         self.update_plan_panel()
-        self.append_to_panel("conversation", "Gopi: Ready. Type help for commands.\n")
+        self.update_approval_panel()
+        self._render_conversation()
 
     def append_to_panel(self, panel, text):
         clean = (text or "").rstrip("\n")
         if not clean:
             return
         self.query_one(f"#{panel}", RichLog).write(clean)
+
+    def _render_conversation(self, draft_text=None):
+        conversation = self.query_one("#conversation", RichLog)
+        conversation.clear()
+
+        if not self.conversation_entries:
+            conversation.write("Gopi: Ready. Type help for commands.")
+            return
+
+        for message in self.conversation_entries:
+            role = message.get("role", "assistant")
+            content = (message.get("content") or "").strip()
+            if not content:
+                continue
+
+            speaker = "You" if role == "user" else "Assistant"
+            conversation.write(f"{speaker}: {content}")
+
+        if draft_text is not None:
+            draft = draft_text.strip()
+            if draft:
+                conversation.write(f"Assistant: {draft}▌")
+            else:
+                conversation.write("Assistant: ▌")
+
+    def _start_streaming_chat_turn(self, prompt):
+        self.conversation_entries.append({"role": "user", "content": prompt})
+        self.conversation_entries.append({"role": "assistant", "content": ""})
+        self.chat_stream_buffer = ""
+        self.chat_stream_chunk_count = 0
+        self._render_conversation(draft_text="")
+
+    def _update_streaming_chat_turn(self, response_text, final=False):
+        if final:
+            if not self.conversation_entries:
+                self.conversation_entries.append({"role": "assistant", "content": response_text})
+            elif self.conversation_entries[-1].get("role") == "assistant":
+                self.conversation_entries[-1]["content"] = response_text
+            else:
+                self.conversation_entries.append({"role": "assistant", "content": response_text})
+
+            self._render_conversation()
+            return
+
+        self._render_conversation(draft_text=response_text)
+
+    def _should_refresh_chat_stream(self, chunk_text):
+        self.chat_stream_chunk_count += 1
+        self.chat_stream_buffer += chunk_text or ""
+
+        if self.chat_stream_chunk_count == 1:
+            return True
+
+        if len(self.chat_stream_buffer) >= 120:
+            self.chat_stream_buffer = ""
+            return True
+
+        if self.chat_stream_chunk_count % 4 == 0:
+            self.chat_stream_buffer = ""
+            return True
+
+        if chunk_text and chunk_text[-1] in ".!?\n":
+            self.chat_stream_buffer = ""
+            return True
+
+        return False
 
     def append_stream_text(self, panel, text):
         if panel != "activity":
@@ -214,6 +310,8 @@ class GopiTuiApp(App):
             return f"[read] {stripped.split(':', 1)[1].strip()}"
         if lower.startswith("writing file:"):
             return f"[write] {stripped.split(':', 1)[1].strip()}"
+        if lower.startswith("command preview"):
+            return "[preview] command pending"
         if lower.startswith("searching web:"):
             return f"[search] {stripped.split(':', 1)[1].strip()}"
         if "error detected -> debugging" in lower:
@@ -255,10 +353,54 @@ class GopiTuiApp(App):
             lines.append("- none")
         self.query_one("#plan", Static).update("\n".join(lines))
 
+    def update_approval_panel(self):
+        if self.awaiting_command_approval and self.pending_command_preview:
+            text = "Approval required:\n\n" + _format_command_preview(self.pending_command_preview) + "\n\nType approve or deny."
+        else:
+            text = "Approval: none pending"
+        self.query_one("#approval", Static).update(text)
+
+    def _set_pending_command_approval(self, preview, approval_event):
+        self.pending_command_preview = preview
+        self.pending_approval_event = approval_event
+        self.pending_approval_result = False
+        self.awaiting_command_approval = True
+        self.update_approval_panel()
+        self.append_to_panel("activity", f"[approval] {preview.get('action_type', '')} awaiting approval")
+
+    def _resolve_command_approval(self, approved):
+        if not self.awaiting_command_approval or not self.pending_approval_event:
+            return False
+
+        self.pending_approval_result = bool(approved)
+        self.awaiting_command_approval = False
+        event = self.pending_approval_event
+        self.pending_command_preview = None
+        self.pending_approval_event = None
+        self.update_approval_panel()
+        event.set()
+        self.append_to_panel("activity", f"[approval] {'approved' if approved else 'denied'}")
+        return True
+
+    def _handle_approval_input(self, text):
+        lowered = text.strip().lower()
+        if lowered in ["approve", "y", "yes"]:
+            self._resolve_command_approval(True)
+            return True
+        if lowered in ["deny", "n", "no", "reject"]:
+            self._resolve_command_approval(False)
+            return True
+        self.append_to_panel("activity", "Awaiting approval: type approve or deny")
+        return True
+
     def on_input_submitted(self, event: Input.Submitted):
         text = (event.value or "").strip()
         event.input.value = ""
         if not text:
+            return
+
+        if self.awaiting_command_approval:
+            self._handle_approval_input(text)
             return
 
         if self.busy:
@@ -268,7 +410,6 @@ class GopiTuiApp(App):
         if self._handle_command(text):
             return
 
-        self.append_to_panel("conversation", f"You: {text}")
         if self.context.mode == "chat":
             self._run_chat(text)
         else:
@@ -498,25 +639,41 @@ class GopiTuiApp(App):
                     override_model=self.context.current_model,
                 )
                 self.call_from_thread(self.append_to_panel, "activity", f"[chat] model={model}")
+                self.call_from_thread(self._start_streaming_chat_turn, prompt)
+
+                streamed_response = []
+
+                def chunk_callback(chunk_text):
+                    if run_id != self.active_chat_run_id or self.chat_cancel_requested:
+                        return
+
+                    streamed_response.append(chunk_text)
+                    if self._should_refresh_chat_stream(chunk_text):
+                        self.call_from_thread(
+                            self._update_streaming_chat_turn,
+                            "".join(streamed_response),
+                        )
 
                 response = run_chat_model(
                     model,
                     prompt,
                     system_prompt=self.context.system_prompt,
                     history=self.context.chat_history,
-                    stream=False,
+                    stream=True,
                     verbose=False,
+                    chunk_callback=chunk_callback,
                 )
 
                 if run_id != self.active_chat_run_id or self.chat_cancel_requested:
                     self.call_from_thread(self.append_to_panel, "activity", "[chat] interrupted")
                     return
 
-                self.call_from_thread(self.append_to_panel, "conversation", f"Assistant: {response}")
+                final_response = response or "".join(streamed_response)
+                self.call_from_thread(self._update_streaming_chat_turn, final_response, True)
 
-                self.context.add_chat_turn(prompt, response)
-                if prompt.lower().startswith("plan") or response.lstrip().startswith("PLAN:"):
-                    self.context.set_current_plan(response)
+                self.context.add_chat_turn(prompt, final_response)
+                if prompt.lower().startswith("plan") or final_response.lstrip().startswith("PLAN:"):
+                    self.context.set_current_plan(final_response)
                     self.call_from_thread(self.update_plan_panel)
 
                 _save_context(self.memory_manager, self.context)
@@ -539,6 +696,27 @@ class GopiTuiApp(App):
 
         def worker():
             writer = _PanelWriter(self, "activity")
+            approval_event = threading.Event()
+
+            def preview_callback(preview):
+                summary = [
+                    "[preview]",
+                    f"action={preview.get('action_type', '')}",
+                    f"target={preview.get('target', '')}",
+                    f"risk={preview.get('risk', 'low')}",
+                    f"approval={preview.get('requires_approval', False)}",
+                ]
+                if preview.get("requires_approval", False):
+                    self.call_from_thread(self._set_pending_command_approval, preview, approval_event)
+                self.call_from_thread(self.append_to_panel, "activity", " | ".join(summary))
+
+            def approval_callback(preview):
+                if not preview.get("requires_approval", False):
+                    return True
+
+                approval_event.wait()
+                return bool(self.pending_approval_result)
+
             try:
                 with redirect_stdout(writer), redirect_stderr(writer):
                     run_task(
@@ -547,6 +725,8 @@ class GopiTuiApp(App):
                         context=self.context,
                         available_models=self.available_models,
                         plan_text=plan_text,
+                        command_approval_callback=approval_callback,
+                        command_preview_callback=preview_callback,
                     )
 
                 _save_context(self.memory_manager, self.context)
@@ -554,6 +734,8 @@ class GopiTuiApp(App):
             except Exception as exc:
                 self.call_from_thread(self.append_to_panel, "activity", f"[task] error: {exc}")
             finally:
+                if self.awaiting_command_approval:
+                    self.call_from_thread(self._resolve_command_approval, False)
                 self.call_from_thread(self.append_to_panel, "activity", "[task] complete")
                 self.call_from_thread(self.update_status)
                 self.busy = False

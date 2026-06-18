@@ -67,7 +67,14 @@ def _run_chat_request(model, prompt, system_prompt=None, history=None, stream=Fa
     )
 
 
-def _run_with_stream_fallback(model, prompt, system_prompt=None, history=None, stream=False):
+def _run_with_stream_fallback(
+    model,
+    prompt,
+    system_prompt=None,
+    history=None,
+    stream=False,
+    chunk_callback=None,
+):
     response = _run_chat_request(
         model,
         prompt,
@@ -83,7 +90,10 @@ def _run_with_stream_fallback(model, prompt, system_prompt=None, history=None, s
     for chunk in response:
         chunk_text = _extract_chunk_text(chunk)
         if chunk_text:
-            print(chunk_text, end="", flush=True)
+            if chunk_callback:
+                chunk_callback(chunk_text)
+            else:
+                print(chunk_text, end="", flush=True)
             content_parts.append(chunk_text)
 
     streamed_text = "".join(content_parts)
@@ -99,11 +109,22 @@ def _run_with_stream_fallback(model, prompt, system_prompt=None, history=None, s
     )
     fallback_text = _extract_final_content(fallback)
     if fallback_text:
-        print(fallback_text, end="", flush=True)
+        if chunk_callback:
+            chunk_callback(fallback_text)
+        else:
+            print(fallback_text, end="", flush=True)
     return fallback_text
 
 
-def run_model(model, prompt, system_prompt=None, history=None, stream=False, verbose=True):
+def run_model(
+    model,
+    prompt,
+    system_prompt=None,
+    history=None,
+    stream=False,
+    verbose=True,
+    chunk_callback=None,
+):
 
     if verbose:
         print("\n==============================")
@@ -118,6 +139,7 @@ def run_model(model, prompt, system_prompt=None, history=None, stream=False, ver
         system_prompt=system_prompt,
         history=history,
         stream=stream,
+        chunk_callback=chunk_callback,
     )
 
     if stream:
@@ -140,7 +162,15 @@ def run_model(model, prompt, system_prompt=None, history=None, stream=False, ver
     return response_text
 
 
-def run_chat_model(model, prompt, system_prompt=None, history=None, stream=True, verbose=True):
+def run_chat_model(
+    model,
+    prompt,
+    system_prompt=None,
+    history=None,
+    stream=True,
+    verbose=True,
+    chunk_callback=None,
+):
     """Run a chat model for conversational interaction"""
     if verbose:
         print("\n==============================")
@@ -155,6 +185,7 @@ def run_chat_model(model, prompt, system_prompt=None, history=None, stream=True,
         system_prompt=system_prompt,
         history=history,
         stream=stream,
+        chunk_callback=chunk_callback,
     )
 
     if stream:

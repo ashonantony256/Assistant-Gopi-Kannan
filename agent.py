@@ -1,6 +1,8 @@
-import time
+import json
 import os
-from typing import Dict
+import time
+import uuid
+from typing import Callable, Dict, Optional
 
 from router import resolve_model
 from ollama_client import run_model
@@ -9,7 +11,34 @@ from tools.files import read_file, write_file, list_files
 from tools.web_search import format_search_results, search_web
 
 
-def run_task(prompt, cwd, context=None, available_models=None, plan_text=None):
+CommandApprovalCallback = Callable[[Dict[str, str]], bool]
+CommandPreviewCallback = Callable[[Dict[str, str]], None]
+
+
+def _task_log_path(cwd):
+    return os.path.join(cwd, ".gopi", "task-log.jsonl")
+
+
+def _append_task_log(cwd, payload):
+    try:
+        os.makedirs(os.path.join(cwd, ".gopi"), exist_ok=True)
+        record = dict(payload)
+        record["saved_at"] = int(time.time())
+        with open(_task_log_path(cwd), "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
+def run_task(
+    prompt,
+    cwd,
+    context=None,
+    available_models=None,
+    plan_text=None,
+    command_approval_callback: Optional[CommandApprovalCallback] = None,
+    command_preview_callback: Optional[CommandPreviewCallback] = None,
+):
 
     def extract_single_action(raw_text):
         """Extract exactly one valid action from model output."""
@@ -93,6 +122,66 @@ def run_task(prompt, cwd, context=None, available_models=None, plan_text=None):
             normalized = normalized + " --yes"
 
         return normalized
+
+    def build_command_preview(action_type, target, details=None):
+        preview = {
+            "action_type": action_type,
+            "target": target,
+            "risk": "low",
+            "requires_approval": False,
+            "details": details or "",
+        }
+
+        normalized_target = (target or "").strip()
+        if action_type == "READ":
+            preview["risk"] = "low"
+        elif action_type == "SEARCH":
+            preview["risk"] = "low"
+        elif action_type == "WRITE":
+            preview["risk"] = "medium"
+            preview["requires_approval"] = True
+        elif action_type == "RUN":
+            if is_risky_command(normalized_target):
+                preview["risk"] = "high"
+                preview["requires_approval"] = True
+            elif is_mutating_command(normalized_target):
+                preview["risk"] = "medium"
+                preview["requires_approval"] = True
+            else:
+                preview["risk"] = "low"
+
+        return preview
+
+    def format_command_preview(preview):
+        lines = [
+            f"Action: {preview.get('action_type', '')}",
+            f"Target: {preview.get('target', '')}",
+            f"Risk: {preview.get('risk', 'low')}",
+            f"Approval Required: {preview.get('requires_approval', False)}",
+        ]
+        details = preview.get("details", "")
+        if details:
+            lines.append("Details:")
+            lines.append(details)
+        return "\n".join(lines)
+
+    def emit_command_preview(preview):
+        if command_preview_callback:
+            command_preview_callback(preview)
+        else:
+            print("\nCOMMAND PREVIEW")
+            print("--------------------------------")
+            print(format_command_preview(preview))
+            print("--------------------------------\n")
+
+    def request_command_approval(preview):
+        if not bool(preview.get("requires_approval", False)):
+            return True
+
+        if command_approval_callback:
+            return bool(command_approval_callback(preview))
+
+        return True
 
     def truncate_for_history(text, limit=6000):
         """Keep history compact enough for prompt context while preserving key output."""
@@ -265,6 +354,18 @@ STDERR:
     print("===================================\n")
 
     total_start = time.time()
+    task_run_id = str(uuid.uuid4())
+    _append_task_log(
+        cwd,
+        {
+            "event": "task_start",
+            "task_run_id": task_run_id,
+            "prompt": prompt,
+            "plan_text": (plan_text or "").strip(),
+            "cwd": cwd,
+            "model": str(getattr(context, "current_model", "") or "") if context else "",
+        },
+    )
 
     active_plan = (plan_text or "").strip()
 
@@ -309,6 +410,17 @@ IMPORTANT:
 
         if context:
             context.set_current_plan(plan)
+
+        _append_task_log(
+            cwd,
+            {
+                "event": "plan_ready",
+                "task_run_id": task_run_id,
+                "prompt": prompt,
+                "plan": plan,
+                "model": str(model),
+            },
+        )
 
         print("\nPLAN:")
         print("===================================")
@@ -547,6 +659,50 @@ CRITICAL RULES:
                 cmd = action.split("RUN:")[1].strip().split("\n")[0]
                 cmd = normalize_run_command(cmd)
 
+                preview = build_command_preview("RUN", cmd, last_step_result)
+                emit_command_preview(preview)
+                _append_task_log(
+                    cwd,
+                    {
+                        "event": "preview",
+                        "task_run_id": task_run_id,
+                        "action": "RUN",
+                        "target": cmd,
+                        "risk": preview.get("risk", "low"),
+                        "requires_approval": bool(preview.get("requires_approval", False)),
+                        "details": preview.get("details", ""),
+                    },
+                )
+
+                if not request_command_approval(preview):
+                    last_step_result = f"RUN skipped: user did not approve '{cmd}'."
+                    append_step_history("RUN", cmd, "skipped", last_step_result)
+                    print("RUN SKIPPED - NOT APPROVED\n")
+                    _append_task_log(
+                        cwd,
+                        {
+                            "event": "approval",
+                            "task_run_id": task_run_id,
+                            "action": "RUN",
+                            "target": cmd,
+                            "approved": False,
+                        },
+                    )
+                    step_end = time.time()
+                    print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
+                    continue
+
+                _append_task_log(
+                    cwd,
+                    {
+                        "event": "approval",
+                        "task_run_id": task_run_id,
+                        "action": "RUN",
+                        "target": cmd,
+                        "approved": True,
+                    },
+                )
+
                 if context and context.safety_mode and is_risky_command(cmd):
                     last_step_result = (
                         f"Blocked by safety mode: '{cmd}'. "
@@ -616,6 +772,19 @@ STDERR:
                     repeated_failure_counts[cmd] = repeated_failure_counts.get(cmd, 0) + 1
                     last_action_success = False
                     append_step_history("RUN", cmd, "failure", run_details)
+                    _append_task_log(
+                        cwd,
+                        {
+                            "event": "action_result",
+                            "task_run_id": task_run_id,
+                            "action": "RUN",
+                            "target": cmd,
+                            "status": "failure",
+                            "code": result.get("code", None),
+                            "timed_out": bool(result.get("timed_out", False)),
+                            "error_type": result.get("error_type", ""),
+                        },
+                    )
                     if record_no_progress("Task failed after repeated command errors without progress."):
                         break
 
@@ -630,6 +799,19 @@ STDERR:
                     if debug_mode:
                         debug_success_since_failure += 1
                     append_step_history("RUN", cmd, "success", run_details)
+                    _append_task_log(
+                        cwd,
+                        {
+                            "event": "action_result",
+                            "task_run_id": task_run_id,
+                            "action": "RUN",
+                            "target": cmd,
+                            "status": "success",
+                            "code": result.get("code", None),
+                            "timed_out": bool(result.get("timed_out", False)),
+                            "error_type": result.get("error_type", ""),
+                        },
+                    )
 
             # SEARCH WEB
             elif action.startswith("SEARCH:"):
@@ -672,6 +854,15 @@ STDERR:
                 last_action_success = True
                 no_progress_streak = 0
                 append_step_history("SEARCH", query, "success", truncate_for_history(cleaned_results))
+                _append_task_log(
+                    cwd,
+                    {
+                        "event": "search",
+                        "task_run_id": task_run_id,
+                        "query": query,
+                        "result_count": len(results),
+                    },
+                )
 
             # READ FILE
             elif action.startswith("READ:"):
@@ -777,6 +968,50 @@ STDERR:
 
                 content = "\n".join(lines[1:])
 
+                preview = build_command_preview("WRITE", file_path, truncate_for_history(content, limit=1200))
+                emit_command_preview(preview)
+                _append_task_log(
+                    cwd,
+                    {
+                        "event": "preview",
+                        "task_run_id": task_run_id,
+                        "action": "WRITE",
+                        "target": file_path,
+                        "risk": preview.get("risk", "low"),
+                        "requires_approval": bool(preview.get("requires_approval", False)),
+                        "details": preview.get("details", ""),
+                    },
+                )
+
+                if not request_command_approval(preview):
+                    last_step_result = f"WRITE skipped: user did not approve '{file_path}'."
+                    append_step_history("WRITE", file_path, "skipped", last_step_result)
+                    print("WRITE SKIPPED - NOT APPROVED\n")
+                    _append_task_log(
+                        cwd,
+                        {
+                            "event": "approval",
+                            "task_run_id": task_run_id,
+                            "action": "WRITE",
+                            "target": file_path,
+                            "approved": False,
+                        },
+                    )
+                    step_end = time.time()
+                    print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
+                    continue
+
+                _append_task_log(
+                    cwd,
+                    {
+                        "event": "approval",
+                        "task_run_id": task_run_id,
+                        "action": "WRITE",
+                        "target": file_path,
+                        "approved": True,
+                    },
+                )
+
                 print(f"WRITING FILE: {file_path}")
 
                 print("\nCONTENT:")
@@ -798,6 +1033,17 @@ STDERR:
                         "success",
                         f"Wrote {len(content)} chars\nContent:\n{truncate_for_history(content)}",
                     )
+                    _append_task_log(
+                        cwd,
+                        {
+                            "event": "action_result",
+                            "task_run_id": task_run_id,
+                            "action": "WRITE",
+                            "target": file_path,
+                            "status": "success",
+                            "bytes_written": len(content),
+                        },
+                    )
 
                     print("FILE UPDATED\n")
                 except Exception as e:
@@ -809,6 +1055,17 @@ STDERR:
                     last_failed_command = f"WRITE {file_path}"
                     last_error_message = error_message
                     append_step_history("WRITE", file_path, "failure", error_message)
+                    _append_task_log(
+                        cwd,
+                        {
+                            "event": "action_result",
+                            "task_run_id": task_run_id,
+                            "action": "WRITE",
+                            "target": file_path,
+                            "status": "failure",
+                            "error": error_message,
+                        },
+                    )
 
             # DONE
             elif action.strip() == "DONE":
@@ -906,6 +1163,17 @@ STDERR:
                     "reason": "Interrupted by user.",
                 }
             )
+        _append_task_log(
+            cwd,
+            {
+                "event": "task_end",
+                "task_run_id": task_run_id,
+                "status": "interrupted",
+                "reason": "Interrupted by user.",
+                "actions": executed_action_count if 'executed_action_count' in locals() else 0,
+                "runs": successful_run_count if 'successful_run_count' in locals() else 0,
+            },
+        )
         return
 
     if context:
@@ -926,6 +1194,18 @@ STDERR:
                     "reason": task_status_reason,
                 }
             )
+
+    _append_task_log(
+        cwd,
+        {
+            "event": "task_end",
+            "task_run_id": task_run_id,
+            "status": task_status,
+            "reason": task_status_reason,
+            "actions": executed_action_count,
+            "runs": successful_run_count,
+        },
+    )
 
     total_end = time.time()
 
