@@ -49,6 +49,9 @@ class GopiContext:
     def set_current_plan(self, plan_text: str) -> None:
         self.current_plan = plan_text.strip()
 
+    def clear_current_plan(self) -> None:
+        self.current_plan = ""
+
     def build_session_summary(self) -> str:
         recent_tasks = self.task_summaries[-3:]
         if not recent_tasks:

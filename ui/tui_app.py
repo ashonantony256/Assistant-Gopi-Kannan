@@ -14,12 +14,12 @@ from ollama_client import get_available_models, run_chat_model
 from router import resolve_model
 
 
-def _session_memory_path():
-    return os.path.join(os.path.expanduser("~"), ".Gopi", "session")
+def _session_memory_path(cwd):
+    return os.path.join(cwd, ".gopi", "session")
 
 
 def _load_context(cwd):
-    manager = SessionMemoryManager(_session_memory_path())
+    manager = SessionMemoryManager(_session_memory_path(cwd))
     snapshot = manager.load()
 
     context = GopiContext(cwd=cwd)

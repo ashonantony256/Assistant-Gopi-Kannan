@@ -2,14 +2,22 @@ import os
 import time
 
 
+def _read_text_file(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()
+    except UnicodeDecodeError:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            return f.read()
+
+
 def read_file(path):
 
     print(f"\nReading file: {path}")
 
     start = time.time()
 
-    with open(path, "r", encoding="utf-8") as f:
-        content = f.read()
+    content = _read_text_file(path)
 
     end = time.time()
 

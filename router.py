@@ -1,8 +1,8 @@
 TASK_MODEL_PREFERENCES = {
-    "plan": ["qwen3-coder:480b-cloud", "gpt-oss:120b-cloud","qwen2.5-coder:3b", "phi3:mini", "gemma2:2b"],
-    "debug": ["deepseek-v3.1:671b-cloud","gpt-oss:120b-cloud","deepseek-coder:6.7b", "qwen2.5-coder:3b", "phi3:mini"],
-    "code": ["qwen3-coder:480b-cloud","gpt-oss:120b-cloud","deepseek-coder:6.7b", "qwen2.5-coder:3b", "phi3:mini"],
-    "chat": ["gpt-oss:120b-cloud","gemma2:2b", "phi3:mini", "qwen2.5-coder:3b"],
+    "plan": ["qwen2.5-coder:3b", "deepseek-coder:6.7b", "phi3:mini", "gemma2:2b"],
+    "debug": ["deepseek-coder:6.7b", "qwen2.5-coder:3b", "phi3:mini", "gemma2:2b"],
+    "code": ["qwen2.5-coder:3b", "deepseek-coder:6.7b", "phi3:mini", "gemma2:2b"],
+    "chat": ["gemma2:2b", "phi3:mini", "qwen2.5-coder:3b", "deepseek-coder:6.7b"],
 }
 
 

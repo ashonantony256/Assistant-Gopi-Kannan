@@ -5,7 +5,7 @@ A local AI assistant that uses Ollama models for two modes:
 - `task` mode: plans and executes coding/file/terminal steps
 - `chat` mode: conversational interaction
 
-Recent improvements include shared session context between chat/task, model fallback selection, safety-mode command blocking for risky operations, strict task completion checks, and API-free web search against approved sources.
+Recent improvements include per-project session context between chat/task, model fallback selection, safety-mode command blocking for risky operations, strict task completion checks, and API-free web search against approved sources.
 
 ## Project Structure
 
@@ -14,7 +14,7 @@ Recent improvements include shared session context between chat/task, model fall
 - `router.py` - model selection by task type
 - `ollama_client.py` - wrapper around Ollama chat calls
 - `context.py` - shared runtime context (identity, chat/task session state)
-- `memory_manager.py` - lightweight session persistence (`~/.Gopi/session/`)
+- `memory_manager.py` - lightweight session persistence (`.gopi/session/`)
 - `tools/files.py` - file read/write/list helpers
 - `tools/terminal.py` - terminal command execution helper
 - `tools/web_search.py` - allowlisted web fetch + HTML stripping helper
@@ -25,7 +25,7 @@ Recent improvements include shared session context between chat/task, model fall
 - **Task Automation**: Executes complex coding, file manipulation, and terminal tasks autonomously
 - **Conversational Chat**: Provides natural language responses and interactive dialogue
 - **Model Flexibility**: Supports multiple Ollama models with automatic fallback selection
-- **Session Memory**: Maintains context across sessions using persistent storage
+- **Session Memory**: Maintains context across sessions using per-project persistent storage
 - **Safety Controls**: Blocks potentially dangerous operations unless explicitly allowed
 - **Web Search**: Performs API-free searches on approved sources (Python docs, MDN, GitHub, Wikipedia, etc.)
 - **Terminal Integration**: Directly executes shell commands and manages file system operations
@@ -143,7 +143,8 @@ TUI quick keys:
 - Use in trusted directories and review prompts carefully.
 - Current working directory is where you launch `Gopi.py` from.
 - Task mode now performs preflight directory-awareness for mutation workflows and may reject `DONE` when required run/start verification has not succeeded.
-- Session memory is persisted for continuity between restarts at `~/.Gopi/session/session-memory.json`.
+- Session memory is persisted per project at `.gopi/session/session-memory.json`.
 - Web search is API-free and only uses approved sources such as Python docs, MDN, GitHub, Wikipedia, Reddit, and selected official docs.
 - Only cleaned text is shown for web search results; raw HTML is never printed.
 - Search actions are allowed only when online mode is enabled. Offline mode blocks all web searches.
+- Task runs clear saved plans after completion or interruption so `execute` never replays stale plans.

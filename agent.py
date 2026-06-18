@@ -329,7 +329,20 @@ IMPORTANT:
         successful_run_count = 0
         preflight_done = False
         repeated_failure_counts = {}
+        no_progress_streak = 0
+        task_status = "completed"
+        task_status_reason = ""
         requires_run_success = requires_run_verification(prompt)
+
+        def record_no_progress(reason):
+            nonlocal no_progress_streak, task_status, task_status_reason
+            no_progress_streak += 1
+            if no_progress_streak >= 3:
+                task_status = "failed"
+                task_status_reason = reason
+                print(f"STOPPING: {reason}\n")
+                return True
+            return False
 
         def append_step_history(action_type, target, status, details):
             nonlocal executed_commands
@@ -374,6 +387,8 @@ IMPORTANT:
 
             if step_count > 50:
                 print("STOPPING: Too many steps")
+                task_status = "failed"
+                task_status_reason = "Task stopped after exceeding the maximum step limit."
                 break
 
             step_start = time.time()
@@ -543,6 +558,8 @@ CRITICAL RULES:
                     last_error_message = "blocked-by-safety-mode"
                     append_step_history("RUN", cmd, "blocked", last_step_result)
                     print("COMMAND BLOCKED BY SAFETY MODE\n")
+                    if record_no_progress("Task failed after repeated blocked commands without progress."):
+                        break
                     step_end = time.time()
                     print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
                     continue
@@ -551,6 +568,8 @@ CRITICAL RULES:
                     last_step_result = "RUN rejected: preflight directory context missing. Use READ: . before mutating commands."
                     append_step_history("RUN", cmd, "rejected", last_step_result)
                     print("RUN REJECTED - PREFLIGHT REQUIRED\n")
+                    if record_no_progress("Task failed after repeated rejected commands without progress."):
+                        break
                     step_end = time.time()
                     print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
                     continue
@@ -562,6 +581,8 @@ CRITICAL RULES:
                     )
                     append_step_history("RUN", cmd, "rejected", last_step_result)
                     print("RUN REJECTED - REPEATED FAILURE\n")
+                    if record_no_progress("Task failed after repeated rejected commands without progress."):
+                        break
                     step_end = time.time()
                     print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
                     continue
@@ -595,12 +616,15 @@ STDERR:
                     repeated_failure_counts[cmd] = repeated_failure_counts.get(cmd, 0) + 1
                     last_action_success = False
                     append_step_history("RUN", cmd, "failure", run_details)
+                    if record_no_progress("Task failed after repeated command errors without progress."):
+                        break
 
                 else:
                     print("COMMAND SUCCESS\n")
                     last_action_success = True
                     successful_run_count += 1
                     repeated_failure_counts[cmd] = 0
+                    no_progress_streak = 0
                     if is_mutating_command(cmd) and not is_navigation_or_noop_command(cmd):
                         mutating_action_count += 1
                     if debug_mode:
@@ -616,6 +640,8 @@ STDERR:
                 if not query:
                     last_step_result = "SEARCH rejected: empty query."
                     append_step_history("SEARCH", query, "rejected", last_step_result)
+                    if record_no_progress("Task failed after repeated rejected actions without progress."):
+                        break
                     step_end = time.time()
                     print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
                     continue
@@ -627,6 +653,8 @@ STDERR:
                     last_action_success = False
                     append_step_history("SEARCH", query, "blocked", last_step_result)
                     print("SEARCH BLOCKED - OFFLINE MODE\n")
+                    if record_no_progress("Task failed after repeated blocked actions without progress."):
+                        break
                     step_end = time.time()
                     print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
                     continue
@@ -642,6 +670,7 @@ STDERR:
 
                 last_step_result = f"SEARCH '{query}' returned {len(results)} cleaned results."
                 last_action_success = True
+                no_progress_streak = 0
                 append_step_history("SEARCH", query, "success", truncate_for_history(cleaned_results))
 
             # READ FILE
@@ -681,6 +710,7 @@ STDERR:
                         if path.strip() in [".", "./", ""]:
                             preflight_done = True
                         last_action_success = True
+                        no_progress_streak = 0
                         if debug_mode:
                             debug_success_since_failure += 1
                         append_step_history(
@@ -698,6 +728,7 @@ STDERR:
                         print("--------------------------------\n")
                         last_step_result = f"READ file '{path}' succeeded. Content length: {len(content)} characters."
                         last_action_success = True
+                        no_progress_streak = 0
                         if debug_mode:
                             debug_success_since_failure += 1
                         append_step_history(
@@ -738,6 +769,8 @@ STDERR:
                     last_step_result = "WRITE rejected: preflight directory context missing. Use READ: . before write operations."
                     append_step_history("WRITE", file_path, "rejected", last_step_result)
                     print("WRITE REJECTED - PREFLIGHT REQUIRED\n")
+                    if record_no_progress("Task failed after repeated rejected actions without progress."):
+                        break
                     step_end = time.time()
                     print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
                     continue
@@ -756,6 +789,7 @@ STDERR:
                     last_step_result = f"WRITE '{file_path}' succeeded. Wrote {len(content)} characters."
                     last_action_success = True
                     mutating_action_count += 1
+                    no_progress_streak = 0
                     if debug_mode:
                         debug_success_since_failure += 1
                     append_step_history(
@@ -801,6 +835,8 @@ STDERR:
                     print(f"{done_rejection_reason}\n")
                     last_step_result = done_rejection_reason
                     append_step_history("DONE", "task", "rejected", done_rejection_reason)
+                    if record_no_progress("Task failed after repeated rejected completion attempts without progress."):
+                        break
                     step_end = time.time()
                     print(f"STEP TIME: {round(step_end-step_start,2)} seconds\n")
                     continue
@@ -809,6 +845,19 @@ STDERR:
                 if context:
                     context.add_task_summary(
                         f"Task: {prompt[:80]} | actions={executed_action_count} | runs={successful_run_count} | debug={'on' if debug_mode else 'off'}"
+                    )
+                    context.clear_current_plan()
+                    context.add_task_history(
+                        {
+                            "prompt": prompt,
+                            "plan": plan,
+                            "status": task_status,
+                            "actions": str(executed_action_count),
+                            "runs": str(successful_run_count),
+                            "online_mode": str(bool(getattr(context, "online_mode", True))),
+                            "model": str(getattr(context, "current_model", "") or ""),
+                            "reason": task_status_reason,
+                        }
                     )
                 break
 
@@ -820,13 +869,18 @@ STDERR:
                     debug_success_since_failure = 0
                     last_step_result = "Debugger returned RESUME. Switched back to coder model."
                     print("DEBUG MODE CLEARED -> RETURNING TO CODER\n")
+                    no_progress_streak = 0
                 else:
                     last_step_result = "Received RESUME while not in debug mode."
                     print("RESUME IGNORED (not in debug mode)\n")
+                    if record_no_progress("Task failed after repeated no-progress control responses."):
+                        break
 
             else:
 
                 print("INVALID ACTION FORMAT — retrying...\n")
+                if record_no_progress("Task failed after repeated invalid actions without progress."):
+                    break
 
             step_end = time.time()
 
@@ -839,24 +893,45 @@ STDERR:
             context.add_task_summary(
                 f"Task interrupted: {prompt[:80]} | actions={executed_action_count if 'executed_action_count' in locals() else 0}"
             )
+            context.clear_current_plan()
+            context.add_task_history(
+                {
+                    "prompt": prompt,
+                    "plan": plan,
+                    "status": "interrupted",
+                    "actions": str(executed_action_count if 'executed_action_count' in locals() else 0),
+                    "runs": str(successful_run_count if 'successful_run_count' in locals() else 0),
+                    "online_mode": str(bool(getattr(context, "online_mode", True))),
+                    "model": str(getattr(context, "current_model", "") or ""),
+                    "reason": "Interrupted by user.",
+                }
+            )
         return
 
     if context:
-        context.add_task_history(
-            {
-                "prompt": prompt,
-                "plan": plan,
-                "status": "completed",
-                "actions": str(executed_action_count),
-                "runs": str(successful_run_count),
-                "online_mode": str(bool(getattr(context, "online_mode", True))),
-                "model": str(getattr(context, "current_model", "") or ""),
-            }
-        )
+        context.clear_current_plan()
+        if task_status != "completed":
+            context.add_task_summary(
+                f"Task {task_status}: {prompt[:80]} | actions={executed_action_count} | runs={successful_run_count}"
+            )
+            context.add_task_history(
+                {
+                    "prompt": prompt,
+                    "plan": plan,
+                    "status": task_status,
+                    "actions": str(executed_action_count),
+                    "runs": str(successful_run_count),
+                    "online_mode": str(bool(getattr(context, "online_mode", True))),
+                    "model": str(getattr(context, "current_model", "") or ""),
+                    "reason": task_status_reason,
+                }
+            )
 
     total_end = time.time()
 
     print("\n===================================")
     print("TASK FINISHED")
+    if task_status != "completed" and task_status_reason:
+        print(f"STATUS: {task_status.upper()} - {task_status_reason}")
     print(f"TOTAL TIME: {round(total_end-total_start,2)} seconds")
     print("===================================\n")
